@@ -34,10 +34,13 @@ public class DisplayLayerManager {
     private DisplayLayer newLayerForUrl(DisplayUrl url) throws UnknownFormatException {
         String path = url.uri().getPath();
         if (path != null) {
-            if (path.endsWith(".m3u8")) {
+            if (path.endsWith(".m3u8") || path.endsWith(".mp4")) {
                 return new DisplayLayerHls(url, this.res);
             } else if (path.endsWith(".jpeg") || path.endsWith(".jpg") || path.endsWith(".bmp") || path.endsWith(".png")) {
                 return new DisplayLayerImage(url, this.res);
+            }
+            else if (path.startsWith("https://youtube") || path.startsWith("http://youtube")) {
+                return new DisplayLayerYoutube(url, this.res);
             }
         }
         throw new UnknownFormatException();

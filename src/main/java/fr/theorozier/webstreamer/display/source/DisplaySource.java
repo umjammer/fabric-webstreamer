@@ -24,6 +24,7 @@ public interface DisplaySource {
         return switch (type) {
             case RawDisplaySource.TYPE -> new RawDisplaySource();
             case TwitchDisplaySource.TYPE -> new TwitchDisplaySource();
+            case YoutubeDisplaySource.TYPE -> new YoutubeDisplaySource();
             default -> NullDisplaySource.INSTANCE;
         };
     }

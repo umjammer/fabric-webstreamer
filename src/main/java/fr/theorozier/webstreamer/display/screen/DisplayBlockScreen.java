@@ -37,6 +37,7 @@ public class DisplayBlockScreen extends Screen {
     private static final Text SOURCE_TYPE_TEXT = Text.translatable("gui.webstreamer.display.sourceType");
     private static final Text SOURCE_TYPE_RAW_TEXT = Text.translatable("gui.webstreamer.display.sourceType.raw");
     private static final Text SOURCE_TYPE_TWITCH_TEXT = Text.translatable("gui.webstreamer.display.sourceType.twitch");
+    private static final Text SOURCE_TYPE_YOUTUBE_TEXT = Text.translatable("gui.webstreamer.display.sourceType.youtube");
     private static final Text URL_TEXT = Text.translatable("gui.webstreamer.display.url");
     private static final Text CHANNEL_TEXT = Text.translatable("gui.webstreamer.display.channel");
     private static final Text MALFORMED_URL_TEXT = Text.translatable("gui.webstreamer.display.malformedUrl");
@@ -85,7 +86,12 @@ public class DisplayBlockScreen extends Screen {
         } else if (source instanceof TwitchDisplaySource twitchSource) {
             this.sourceType = SourceType.TWITCH;
             this.sourceScreen = new TwitchSourceScreen(new TwitchDisplaySource(twitchSource));
-        } else {
+        }
+        else if (source instanceof YoutubeDisplaySource youtubeSource) {
+            this.sourceType = SourceType.YOUTUBE;
+            this.sourceScreen = new YoutubeSourceScreen(new YoutubeDisplaySource(youtubeSource));
+        }
+        else {
             this.sourceType = SourceType.RAW;
             this.sourceScreen = new RawSourceScreen();
         }
@@ -179,6 +185,7 @@ public class DisplayBlockScreen extends Screen {
             this.setSourceScreen(switch (type) {
                 case RAW -> new RawSourceScreen();
                 case TWITCH -> new TwitchSourceScreen();
+                case YOUTUBE -> new YoutubeSourceScreen();
             });
         }
     }
@@ -225,6 +232,7 @@ public class DisplayBlockScreen extends Screen {
 
         RAW(SOURCE_TYPE_RAW_TEXT),
         TWITCH(SOURCE_TYPE_TWITCH_TEXT);
+        YOUTUBE(SOURCE_TYPE_YOUTUBE_TEXT);
 
         private final Text text;
         SourceType(Text text) {
@@ -313,7 +321,62 @@ public class DisplayBlockScreen extends Screen {
         }
 
     }
+private class YoutubeSourceScreen extends SourceScreen<YoutubeDisplaySource> {
 
+        private TextFieldWidget urlField;
+
+        private final AsyncProcessor<String, URI, IllegalArgumentException> asyncUrl = new AsyncProcessor<>(URI::create);
+
+        YoutubeSourceScreen(YoutubeDisplaySource source) {
+            super(source);
+        }
+
+        YoutubeSourceScreen() {
+            this(new YoutubeDisplaySource());
+        }
+
+        @Override
+        public boolean valid() {
+            return this.asyncUrl.idle();
+        }
+
+        @Override
+        public void init() {
+
+            boolean first = (this.urlField == null);
+
+            this.urlField = new TextFieldWidget(textRenderer, xHalf - 154, ySourceTop + 10, 308, 20, this.urlField, LiteralText.EMPTY);
+            this.urlField.setMaxLength(32000);
+            this.urlField.setChangedListener(this::onUrlChanged);
+            addSelectableChild(this.urlField);
+            setInitialFocus(this.urlField);
+            addDrawableChild(this.urlField);
+
+            if (first) {
+                this.urlField.setText(Objects.toString(this.source.getUri(), ""));
+            }
+
+        }
+
+        @Override
+        public void render(MatrixStack matrices, int mouseX, int mouseY, float delta) {
+            drawTextWithShadow(matrices, textRenderer, URL_TEXT, xHalf - 154, ySourceTop, 0xA0A0A0);
+            if (this.source.getUri() == null) {
+                drawCenteredText(matrices, textRenderer, MALFORMED_URL_TEXT, xHalf, ySourceTop + 50, 0xFF6052);
+            }
+        }
+
+        @Override
+        public void tick() {
+            this.urlField.tick();
+            this.asyncUrl.fetch(executor, this.source::setUri, exc -> this.source.setUri(null));
+        }
+
+        private void onUrlChanged(String rawUrl) {
+            this.asyncUrl.push(rawUrl);
+        }
+
+    }
     private class TwitchSourceScreen extends SourceScreen<TwitchDisplaySource> {
 
         private TextFieldWidget channelField;
