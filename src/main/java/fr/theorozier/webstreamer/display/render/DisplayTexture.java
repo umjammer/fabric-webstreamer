@@ -1,71 +1,142 @@
 package fr.theorozier.webstreamer.display.render;
 
-import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.GpuFormat;
+import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.textures.FilterMode;
+import com.mojang.blaze3d.textures.GpuTexture;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.minecraft.client.texture.AbstractTexture;
-import net.minecraft.client.texture.NativeImage;
-import net.minecraft.resource.ResourceManager;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import org.bytedeco.javacv.Frame;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL14;
+import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
-import java.nio.IntBuffer;
 
+/**
+ * <p>A GPU texture whose contents are replaced every time a new video frame is decoded.</p>
+ *
+ * <p>Frames arrive as tightly packed rows only by accident: FFmpeg pads each row to a 64 byte
+ * boundary, so the row stride is copied one row at a time whenever it does not match the texture
+ * width. The frames themselves are requested in RGBA so that the (SIMD accelerated) colour
+ * conversion happens inside FFmpeg rather than in a Java loop.</p>
+ */
 @Environment(EnvType.CLIENT)
 public class DisplayTexture extends AbstractTexture {
 
-    private int width = -1, height = -1;
-    private int format = -1;
+    /** Number of bytes per pixel of {@link GpuFormat#RGBA8_UNORM}. */
+    private static final int PIXEL_SIZE = 4;
 
-    public DisplayTexture() {
-        GlStateManager._bindTexture(this.getGlId());
-        GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
-        GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MIN_LOD, 0);
-        GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LOD, 0);
-        GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_LOD_BIAS, 0.0F);
-        GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP);
-        GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP);
-    }
-    
-    private void uploadBind(int internalFormat, int width, int height, int dataWidth, int alignment) {
-    
-        GlStateManager._bindTexture(this.getGlId());
-        
-        if (this.width != width || this.height != height || this.format != internalFormat) {
-            GlStateManager._texImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat, width, height, 0, GL12.GL_BGR, GL11.GL_UNSIGNED_BYTE, null);
-            this.width = width;
-            this.height = height;
-            this.format = internalFormat;
-        }
-    
-        GlStateManager._pixelStore(GL11.GL_UNPACK_ALIGNMENT, alignment);
-        GlStateManager._pixelStore(GL11.GL_UNPACK_ROW_LENGTH, dataWidth);
-        GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_ROWS, 0);
-        GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_PIXELS, 0);
-    
-        GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
-        GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
-        
+    private final String label;
+
+    private int width = -1;
+    private int height = -1;
+
+    /** Scratch buffer used to repack padded frames, allocated lazily and grown on demand. */
+    private ByteBuffer packBuffer;
+
+    public DisplayTexture(String label) {
+        this.label = label;
+        this.sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
+        // Render types resolve the texture view every time they are prepared, and that throws if no
+        // texture exists yet. A display is visible for a moment before its first frame is decoded,
+        // so start out with a 1x1 placeholder rather than letting that window crash the frame.
+        this.allocate(1, 1);
     }
 
-    public void uploadRaw(ByteBuffer data, int internalFormat, int width, int height, int dataWidth, int dataFormat, int alignment) {
+    /** (Re)allocate the GPU texture, which can only be done for a fixed size. */
+    private void allocate(int width, int height) {
+
+        this.releaseTextures();
+
+        GpuDevice device = RenderSystem.getDevice();
+        this.texture = device.createTexture(this.label,
+                GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
+                GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+        this.textureView = device.createTextureView(this.texture);
+
+        this.width = width;
+        this.height = height;
+
+    }
+
+    /**
+     * Upload tightly packable pixel data.
+     *
+     * @param data   The source pixels, RGBA8, starting at its current position.
+     * @param width  Image width in pixels.
+     * @param height Image height in pixels.
+     * @param stride Distance in bytes between the start of two consecutive rows in {@code data}.
+     */
+    public void uploadRgba(ByteBuffer data, int width, int height, int stride) {
+
         RenderSystem.assertOnRenderThread();
-        this.uploadBind(internalFormat, width, height, dataWidth, alignment);
-        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, width, height, dataFormat, GL11.GL_UNSIGNED_BYTE, data);
+
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+
+        if (this.texture == null || this.width != width || this.height != height) {
+            this.allocate(width, height);
+        }
+
+        int rowBytes = width * PIXEL_SIZE;
+        ByteBuffer source;
+
+        if (stride == rowBytes && data.isDirect()) {
+            source = data;
+        } else {
+            source = this.pack(data, rowBytes, height, stride);
+        }
+
+        RenderSystem.getDevice().createCommandEncoder()
+                .writeToTexture(this.texture, source, 0, 0, 0, 0, width, height);
+
     }
-    
+
+    /** Copy {@code height} rows of {@code rowBytes} bytes into a tightly packed direct buffer. */
+    private ByteBuffer pack(ByteBuffer data, int rowBytes, int height, int stride) {
+
+        int required = rowBytes * height;
+        if (this.packBuffer == null || this.packBuffer.capacity() < required) {
+            if (this.packBuffer != null) {
+                MemoryUtil.memFree(this.packBuffer);
+            }
+            this.packBuffer = MemoryUtil.memAlloc(required);
+        }
+
+        this.packBuffer.clear();
+
+        int base = data.position();
+        for (int row = 0; row < height; row++) {
+            int offset = base + row * stride;
+            this.packBuffer.put(data.slice(offset, rowBytes));
+        }
+
+        return this.packBuffer.flip();
+
+    }
+
+    /**
+     * Upload a decoded video frame. Frames that are not 8 bit RGBA are ignored, which can only
+     * happen if the grabber was not configured by {@link FrameGrabber}.
+     */
     public void upload(Frame frame) {
-        if (frame.imageDepth == Frame.DEPTH_UBYTE && frame.imageChannels == 3) {
-            ByteBuffer data = (ByteBuffer) frame.image[0];
-            this.uploadRaw(data, GL11.GL_RGB8, frame.imageWidth, frame.imageHeight, frame.imageStride / 3, GL12.GL_BGR, 4);
+        if (frame.imageDepth == Frame.DEPTH_UBYTE && frame.imageChannels == PIXEL_SIZE
+                && frame.image[0] instanceof ByteBuffer data) {
+            this.uploadRgba(data, frame.imageWidth, frame.imageHeight, frame.imageStride);
         }
     }
 
     @Override
-    public void load(ResourceManager manager) { }
+    public void close() {
+        super.close();
+        if (this.packBuffer != null) {
+            MemoryUtil.memFree(this.packBuffer);
+            this.packBuffer = null;
+        }
+        this.width = -1;
+        this.height = -1;
+    }
 
 }

@@ -3,7 +3,7 @@ package fr.theorozier.webstreamer.display.audio;
 import fr.theorozier.webstreamer.WebStreamerMod;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.minecraft.util.math.Vec3i;
+import net.minecraft.core.Vec3i;
 
 import java.util.ArrayDeque;
 import java.util.Objects;

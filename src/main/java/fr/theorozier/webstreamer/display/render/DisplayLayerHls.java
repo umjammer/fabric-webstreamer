@@ -11,9 +11,9 @@ import io.lindstrom.m3u8.parser.MediaPlaylistParser;
 import io.lindstrom.m3u8.parser.ParsingMode;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.minecraft.util.math.Vec3i;
-import net.minecraft.util.profiler.ProfilerSystem;
-import net.minecraft.util.profiler.ReadableProfiler;
+import net.minecraft.core.Vec3i;
+import net.minecraft.util.profiling.InactiveProfiler;
+import net.minecraft.util.profiling.ProfilerFiller;
 import org.bytedeco.javacv.Frame;
 
 import java.io.IOException;
@@ -44,7 +44,7 @@ public class DisplayLayerHls extends DisplayLayer {
 	private static final long FAILING_PLAYLIST_REQUEST_INTERVAL = 5L * 1000000000L;
 
     private final MediaPlaylistParser hlsParser;
-	private final ReadableProfiler profiler;
+	private final ProfilerFiller profiler;
 	
     /** In nanoseconds monotonic, last fetch time. */
     private long lastFetchTimestamp = 0;
@@ -63,6 +63,8 @@ public class DisplayLayerHls extends DisplayLayer {
 	private long playlistRequestInterval;
 	/** Current number of consecutive failed request for the playerlist. Used to  */
 	private int playlistConsecutiveFailedRequest = 0;
+	/** True for a finished playlist (VOD, carrying EXT-X-ENDLIST): it will never gain segments. */
+	private boolean playlistFinite = false;
 
 	// Segment //
     
@@ -98,8 +100,8 @@ public class DisplayLayerHls extends DisplayLayer {
 		super(url, res);
 		
         this.hlsParser = new MediaPlaylistParser(ParsingMode.LENIENT);
-		this.profiler = new ProfilerSystem(System::nanoTime, () -> 0, true);
-		// this.profiler = DummyProfiler.INSTANCE;
+		// Instrumentation is kept in place but inactive; swap in an ActiveProfiler to read timings.
+		this.profiler = InactiveProfiler.INSTANCE;
   
 		this.asyncPlaylist = new AsyncProcessor<>(this::requestPlaylistBlocking, true);
 		this.asyncGrabbers = new AsyncMap<>(this::requestGrabberBlocking, grabber -> {
@@ -189,12 +191,17 @@ public class DisplayLayerHls extends DisplayLayer {
 
 	private void resetPlaylist() {
 		this.playlistSegments = null;
+		this.playlistFinite = false;
 		this.playlistNextRequestTimestamp = 0;
 		this.playlistRequestInterval = INITIAL_PLAYLIST_REQUEST_INTERVAL;
 	}
 	
 	/** Request the playlist if not already requesting and if this request is not pointless. */
 	private void requestPlaylist(long now) {
+		if (this.playlistFinite && this.playlistSegments != null) {
+			// A finished playlist never changes, so polling it again would only waste requests.
+			return;
+		}
 		if (now >= this.playlistNextRequestTimestamp) {
 			this.asyncPlaylist.push(this.url.uri());
 			this.playlistNextRequestTimestamp = now + this.playlistRequestInterval;
@@ -207,10 +214,14 @@ public class DisplayLayerHls extends DisplayLayer {
 			this.profiler.push("success");
 			this.playlistConsecutiveFailedRequest = 0;
 			int newOffset = (int) playlist.mediaSequence();
-			if (newOffset > this.playlistOffset) {
+			// A live playlist is only interesting when it has advanced. A finished one (VOD) keeps
+			// a media sequence of zero forever, so it has to be accepted on its own terms.
+			boolean finite = !playlist.ongoing();
+			if (finite || newOffset > this.playlistOffset) {
+				this.playlistFinite = finite;
 				this.playlistSegments = playlist.mediaSegments();
 				this.playlistOffset = (int) playlist.mediaSequence();
-				if (!this.playlistSegments.isEmpty()) {
+				if (!finite && !this.playlistSegments.isEmpty()) {
 					MediaSegment lastSegment = this.playlistSegments.get(this.playlistSegments.size() - 1);
 					long newInterval = (long) (lastSegment.duration() * 1000000000.0 * 0.7);
 					// Only change request interval if it represents more than 10% of the current interval.
@@ -320,7 +331,13 @@ public class DisplayLayerHls extends DisplayLayer {
 					MediaSegment seg = this.getCurrentSegment();
 					
 					if (seg == null) {
-						WebStreamerMod.LOGGER.warn(makeLog("No next segment, reset playlist and grabber"));
+						if (this.playlistFinite) {
+							// Running past the last segment of a finished video is the normal way to
+							// reach its end, not a fault; resetting restarts it from the beginning.
+							WebStreamerMod.LOGGER.info(makeLog("Reached the end of the video, restarting."));
+						} else {
+							WebStreamerMod.LOGGER.warn(makeLog("No next segment, reset playlist and grabber"));
+						}
 						resetPlaylist = true;
 						resetGrabber = true;
 						break;
@@ -385,36 +402,47 @@ public class DisplayLayerHls extends DisplayLayer {
 		        totalDuration += seg.duration();
 	        }
 	
-	        double globalTimestamp = totalDuration;
-	
-	        this.segmentIndex = this.playlistOffset + (this.playlistSegments.size() - 1);
-	        MediaSegment seg = this.getCurrentSegment();
-			
-	        this.segmentDuration = seg.duration();
-	        this.segmentTimestamp = this.segmentDuration;
-	
-	        for (;;) {
-		
-		        double latency = totalDuration - globalTimestamp;
-		        double latencyDiff = SAFE_LATENCY - latency;
-		
-		        if (seg.duration() >= latencyDiff) {
-			        this.segmentTimestamp -= latencyDiff;
-			        break;
-		        } else {
-			        this.segmentIndex -= 1;
-					seg = this.getCurrentSegment();
-					if (seg == null) {
-						this.segmentIndex = 0;
-						this.segmentTimestamp = 0;
-						break;
-					} else {
-						globalTimestamp -= seg.duration();
-						this.segmentDuration = seg.duration();
-						this.segmentTimestamp = this.segmentDuration;
-					}
+	        if (this.playlistFinite) {
+
+		        // A finished video has no live edge to stay close to: just start at the beginning.
+		        this.segmentIndex = this.playlistOffset;
+		        this.segmentDuration = this.getCurrentSegment().duration();
+		        this.segmentTimestamp = 0;
+
+	        } else {
+
+		        double globalTimestamp = totalDuration;
+
+		        this.segmentIndex = this.playlistOffset + (this.playlistSegments.size() - 1);
+		        MediaSegment seg = this.getCurrentSegment();
+
+		        this.segmentDuration = seg.duration();
+		        this.segmentTimestamp = this.segmentDuration;
+
+		        for (;;) {
+
+			        double latency = totalDuration - globalTimestamp;
+			        double latencyDiff = SAFE_LATENCY - latency;
+
+			        if (seg.duration() >= latencyDiff) {
+				        this.segmentTimestamp -= latencyDiff;
+				        break;
+			        } else {
+				        this.segmentIndex -= 1;
+				        seg = this.getCurrentSegment();
+				        if (seg == null) {
+					        this.segmentIndex = 0;
+					        this.segmentTimestamp = 0;
+					        break;
+				        } else {
+					        globalTimestamp -= seg.duration();
+					        this.segmentDuration = seg.duration();
+					        this.segmentTimestamp = this.segmentDuration;
+				        }
+			        }
+
 		        }
-		
+
 	        }
 	
 	        this.profiler.pop();
@@ -441,7 +469,7 @@ public class DisplayLayerHls extends DisplayLayer {
 		if (frame != null) {
 			this.profiler.push("upload_image");
 			this.tex.upload(frame);
-			this.profiler.swap("play_audio");
+			this.profiler.popPush("play_audio");
 			this.audioSource.playFrom(frame.timestamp);
 			this.profiler.pop();
 		}

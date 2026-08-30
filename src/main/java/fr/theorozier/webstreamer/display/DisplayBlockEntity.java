@@ -3,22 +3,23 @@ package fr.theorozier.webstreamer.display;
 import fr.theorozier.webstreamer.WebStreamerMod;
 import fr.theorozier.webstreamer.display.source.DisplaySource;
 import fr.theorozier.webstreamer.display.source.NullDisplaySource;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.entity.BlockEntity;
-import net.minecraft.nbt.NbtCompound;
-import net.minecraft.nbt.NbtFloat;
-import net.minecraft.nbt.NbtString;
-import net.minecraft.network.listener.ClientPlayPacketListener;
-import net.minecraft.network.packet.Packet;
-import net.minecraft.network.packet.s2c.play.BlockEntityUpdateS2CPacket;
-import net.minecraft.util.math.BlockPos;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 
 public class DisplayBlockEntity extends BlockEntity {
-    
+
     private DisplaySource source = NullDisplaySource.INSTANCE;
     private float width = 1;
     private float height = 1;
@@ -28,22 +29,22 @@ public class DisplayBlockEntity extends BlockEntity {
     public DisplayBlockEntity(BlockPos pos, BlockState state) {
         super(WebStreamerMod.DISPLAY_BLOCK_ENTITY, pos, state);
     }
-    
+
     public void setSource(@NotNull DisplaySource source) {
         Objects.requireNonNull(source);
         this.source = source;
         this.markRenderDataSourceDirty();
-        this.markDirty();
+        this.setChanged();
     }
-    
+
     @NotNull
     public DisplaySource getSource() {
         return source;
     }
-    
+
     /**
-     * Reset the internal source URI, that is currently used with Twitch sources in order
-     * to reset the channels' cache. This also mark the render data as dirty in order to
+     * Reset the internal source URI, that is currently used with Twitch and YouTube sources in
+     * order to reset the channels' cache. This also mark the render data as dirty in order to
      * update the URI on next render.
      */
     public void resetSourceUri() {
@@ -54,7 +55,7 @@ public class DisplayBlockEntity extends BlockEntity {
     public void setSize(float width, float height) {
         this.width = width;
         this.height = height;
-        this.markDirty();
+        this.setChanged();
     }
 
     public float getWidth() {
@@ -64,116 +65,94 @@ public class DisplayBlockEntity extends BlockEntity {
     public float getHeight() {
         return height;
     }
-    
+
     public float calcWidthOffset() {
         return (this.width - 1) / -2f;
     }
-    
+
     public float calcHeightOffset() {
         return (this.height - 1) / -2f;
     }
-    
+
     public void setAudioConfig(float distance, float volume) {
         this.audioDistance = distance;
         this.audioVolume = volume;
-        this.markDirty();
+        this.setChanged();
     }
-    
+
     public float getAudioDistance() {
         return audioDistance;
     }
-    
+
     public float getAudioVolume() {
         return audioVolume;
     }
-    
+
     @Override
-    protected void writeNbt(NbtCompound nbt) {
-        
-        super.writeNbt(nbt);
-        
-        NbtCompound displayNbt = new NbtCompound();
-        nbt.put("display", displayNbt);
-    
-        displayNbt.putFloat("width", this.width);
-        displayNbt.putFloat("height", this.height);
-        displayNbt.putFloat("audioDistance", this.audioDistance);
-        displayNbt.putFloat("audioVolume", this.audioVolume);
-        
+    protected void saveAdditional(ValueOutput output) {
+
+        super.saveAdditional(output);
+
+        ValueOutput displayOutput = output.child("display");
+
+        displayOutput.putFloat("width", this.width);
+        displayOutput.putFloat("height", this.height);
+        displayOutput.putFloat("audioDistance", this.audioDistance);
+        displayOutput.putFloat("audioVolume", this.audioVolume);
+
         if (this.source != null) {
-            displayNbt.putString("type", this.source.getType());
-            this.source.writeNbt(displayNbt);
+            displayOutput.putString("type", this.source.getType());
+            this.source.write(displayOutput);
         } else {
-            displayNbt.putString("type", "");
+            displayOutput.putString("type", "");
         }
-    
+
     }
 
     @Override
-    public void readNbt(NbtCompound nbt) {
-        
-        super.readNbt(nbt);
-        
-        if (nbt.get("display") instanceof NbtCompound displayNbt) {
-    
-            if (displayNbt.get("width") instanceof NbtFloat width) {
-                this.width = width.floatValue();
-            } else {
-                this.width = 1;
-            }
-            
-            if (displayNbt.get("height") instanceof NbtFloat height) {
-                this.height = height.floatValue();
-            } else {
-                this.height = 1;
-            }
-            
-            if (displayNbt.get("audioDistance") instanceof NbtFloat audioDistance) {
-                this.audioDistance = audioDistance.floatValue();
-            } else {
-                this.audioDistance = 10f;
-            }
-            
-            if (displayNbt.get("audioVolume") instanceof NbtFloat audioVolume) {
-                this.audioVolume = audioVolume.floatValue();
-            } else {
-                this.audioVolume = 1f;
-            }
-    
-            if (displayNbt.get("type") instanceof NbtString type) {
-                this.source = DisplaySource.newSourceFromType(type.asString());
-                this.source.readNbt(displayNbt);
-            } else {
-                this.source = NullDisplaySource.INSTANCE;
-            }
-            
+    protected void loadAdditional(ValueInput input) {
+
+        super.loadAdditional(input);
+
+        input.child("display").ifPresent(displayInput -> {
+
+            this.width = displayInput.getFloatOr("width", 1f);
+            this.height = displayInput.getFloatOr("height", 1f);
+            this.audioDistance = displayInput.getFloatOr("audioDistance", 10f);
+            this.audioVolume = displayInput.getFloatOr("audioVolume", 1f);
+
+            this.source = displayInput.getString("type")
+                    .map(DisplaySource::newSourceFromType)
+                    .orElse(NullDisplaySource.INSTANCE);
+            this.source.read(displayInput);
+
             this.markRenderDataSourceDirty();
-    
-        }
-        
+
+        });
+
     }
-    
+
     @Nullable
     @Override
-    public Packet<ClientPlayPacketListener> toUpdatePacket() {
-        return BlockEntityUpdateS2CPacket.create(this);
+    public Packet<ClientGamePacketListener> getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
     }
-    
+
     @Override
-    public NbtCompound toInitialChunkDataNbt() {
-        return createNbt();
+    public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        return this.saveCustomOnly(registries);
     }
-    
+
     /** Utility method to make a log message prefixed by this display's position. */
     public String makeLog(String message) {
-        return "[" + this.pos.getX() + "/" + this.pos.getY() + "/" + this.pos.getZ() + "] " + message;
+        return "[" + this.worldPosition.getX() + "/" + this.worldPosition.getY() + "/" + this.worldPosition.getZ() + "] " + message;
     }
-    
+
     // Render data //
-    
+
     private final Object cachedRenderDataGuard = new Object();
     private Object cachedRenderData;
-    
+
     /**
      * <b>Should only be called from client side.</b>
      * @return A <code>DisplayRenderData</code> class, only valid on client side.
@@ -186,7 +165,7 @@ public class DisplayBlockEntity extends BlockEntity {
             return this.cachedRenderData;
         }
     }
-    
+
     /**
      * This internal method is used to mark internal render data URL as dirty.
      * This might be used from any side and is thread-safe.
@@ -200,5 +179,5 @@ public class DisplayBlockEntity extends BlockEntity {
             }
         }
     }
-    
+
 }

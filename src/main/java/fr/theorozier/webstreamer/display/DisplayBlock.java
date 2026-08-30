@@ -1,98 +1,116 @@
 package fr.theorozier.webstreamer.display;
 
-import net.minecraft.block.*;
-import net.minecraft.block.entity.BlockEntity;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.ItemPlacementContext;
-import net.minecraft.sound.BlockSoundGroup;
-import net.minecraft.state.StateManager;
-import net.minecraft.state.property.Properties;
-import net.minecraft.util.ActionResult;
-import net.minecraft.util.Hand;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.shape.VoxelShape;
-import net.minecraft.util.shape.VoxelShapes;
-import net.minecraft.world.BlockView;
-import net.minecraft.world.World;
+import com.mojang.serialization.MapCodec;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.permissions.Permissions;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BaseEntityBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-public class DisplayBlock extends BlockWithEntity {
-    
-    private static final VoxelShape SHAPE_NORTH = VoxelShapes.cuboid(0, 0, 0.9, 1, 1, 1);
-    private static final VoxelShape SHAPE_SOUTH = VoxelShapes.cuboid(0, 0, 0, 1, 1, 0.1);
-    private static final VoxelShape SHAPE_WEST = VoxelShapes.cuboid(0.9, 0, 0, 1, 1, 1);
-    private static final VoxelShape SHAPE_EAST = VoxelShapes.cuboid(0, 0, 0, 0.1, 1, 1);
-    
-    public DisplayBlock() {
-        super(Settings.of(Material.GLASS)
-                .sounds(BlockSoundGroup.GLASS)
+public class DisplayBlock extends BaseEntityBlock {
+
+    public static final MapCodec<DisplayBlock> CODEC = simpleCodec(DisplayBlock::new);
+
+    private static final VoxelShape SHAPE_NORTH = Shapes.box(0, 0, 0.9, 1, 1, 1);
+    private static final VoxelShape SHAPE_SOUTH = Shapes.box(0, 0, 0, 1, 1, 0.1);
+    private static final VoxelShape SHAPE_WEST = Shapes.box(0.9, 0, 0, 1, 1, 1);
+    private static final VoxelShape SHAPE_EAST = Shapes.box(0, 0, 0, 0.1, 1, 1);
+
+    public static BlockBehaviour.Properties settings() {
+        return BlockBehaviour.Properties.of()
+                .sound(SoundType.GLASS)
                 .strength(-1.0f, 3600000.0f)
-                .requiresTool()
-                .dropsNothing()
-                .nonOpaque());
+                .requiresCorrectToolForDrops()
+                .noLootTable()
+                .noOcclusion();
     }
-    
+
+    public DisplayBlock(BlockBehaviour.Properties properties) {
+        super(properties);
+    }
+
     @Override
-    protected void appendProperties(StateManager.Builder<Block, BlockState> builder) {
-        builder.add(Properties.HORIZONTAL_FACING);
+    protected MapCodec<DisplayBlock> codec() {
+        return CODEC;
+    }
+
+    @Override
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+        builder.add(BlockStateProperties.HORIZONTAL_FACING);
     }
 
     @Nullable
     @Override
-    public BlockEntity createBlockEntity(BlockPos pos, BlockState state) {
+    public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
         return new DisplayBlockEntity(pos, state);
     }
 
     @Override
-    public BlockRenderType getRenderType(BlockState state) {
-        return BlockRenderType.ENTITYBLOCK_ANIMATED;
+    protected RenderShape getRenderShape(BlockState state) {
+        // Nothing of this block is drawn as terrain geometry; the block entity renderer draws it all.
+        return RenderShape.INVISIBLE;
     }
-    
+
     @Nullable
     @Override
-    public BlockState getPlacementState(ItemPlacementContext ctx) {
-        Direction dir = ctx.getSide();
+    public BlockState getStateForPlacement(BlockPlaceContext ctx) {
+        Direction dir = ctx.getClickedFace();
         if (dir == Direction.DOWN || dir == Direction.UP) {
-            dir = ctx.getHorizontalPlayerFacing().getOpposite();
+            dir = ctx.getHorizontalDirection().getOpposite();
         }
-        return this.getDefaultState().with(Properties.HORIZONTAL_FACING, dir);
+        return this.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, dir);
     }
-    
+
     @Override
-    public VoxelShape getOutlineShape(BlockState state, BlockView world, BlockPos pos, ShapeContext context) {
-        return switch (state.get(Properties.HORIZONTAL_FACING)) {
+    protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return switch (state.getValue(BlockStateProperties.HORIZONTAL_FACING)) {
             case NORTH -> SHAPE_NORTH;
             case SOUTH -> SHAPE_SOUTH;
             case EAST -> SHAPE_EAST;
             case WEST -> SHAPE_WEST;
-            default -> null;
+            default -> Shapes.empty();
         };
     }
 
     @Override
-    public ActionResult onUse(BlockState state, World world, BlockPos pos, PlayerEntity player, Hand hand, BlockHitResult hit) {
-        BlockEntity be = world.getBlockEntity(pos);
+    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        BlockEntity be = level.getBlockEntity(pos);
         if (canUse(player) && be instanceof DisplayBlockEntity dbe) {
             if (player instanceof DisplayBlockInteract interact) {
                 interact.openDisplayBlockScreen(dbe);
-                return ActionResult.success(world.isClient);
+                return InteractionResult.SUCCESS;
             } else {
-                return ActionResult.CONSUME;
+                return InteractionResult.CONSUME;
             }
         } else {
-            return ActionResult.PASS;
+            return InteractionResult.PASS;
         }
     }
-    
-    public static boolean canPlace(@NotNull PlayerEntity player) {
-        return player.hasPermissionLevel(2);
+
+    public static boolean canPlace(@NotNull Player player) {
+        return player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
     }
-    
-    public static boolean canUse(@NotNull PlayerEntity player) {
-        return player.hasPermissionLevel(2);
+
+    public static boolean canUse(@NotNull Player player) {
+        return player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
     }
 
 }

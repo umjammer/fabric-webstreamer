@@ -39,11 +39,9 @@ public class DisplayLayerManager {
             } else if (path.endsWith(".jpeg") || path.endsWith(".jpg") || path.endsWith(".bmp") || path.endsWith(".png")) {
                 return new DisplayLayerImage(url, this.res);
             }
-            else if (path.startsWith("https://youtube") || path.startsWith("http://youtube")) {
-                return new DisplayLayerYoutube(url, this.res);
-            }
         }
-        throw new UnknownFormatException();
+
+        throw new UnknownFormatException(url.toString());
     }
     
     /**
@@ -107,6 +105,10 @@ public class DisplayLayerManager {
     }
     
     public static class OutOfLayerException extends Exception {}
-    public static class UnknownFormatException extends Exception {}
+    public static class UnknownFormatException extends Exception {
+        public UnknownFormatException(String str) {
+            super(str);
+        }
+    }
     
 }

@@ -1,178 +1,225 @@
 package fr.theorozier.webstreamer.display.render;
 
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Axis;
 import fr.theorozier.webstreamer.WebStreamerClientMod;
 import fr.theorozier.webstreamer.WebStreamerMod;
 import fr.theorozier.webstreamer.display.DisplayBlockEntity;
 import fr.theorozier.webstreamer.display.url.DisplayUrl;
-import fr.theorozier.webstreamer.mixin.WorldRendererInvoker;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.font.TextRenderer;
-import net.minecraft.client.render.GameRenderer;
-import net.minecraft.client.render.RenderLayer;
-import net.minecraft.client.render.VertexConsumer;
-import net.minecraft.client.render.VertexConsumerProvider;
-import net.minecraft.client.render.block.entity.BlockEntityRenderer;
-import net.minecraft.client.render.block.entity.BlockEntityRendererFactory;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.state.property.Properties;
-import net.minecraft.text.Text;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.RotationAxis;
-import net.minecraft.util.shape.VoxelShape;
-import org.joml.Matrix4f;
-
-import java.util.stream.StreamSupport;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.ARGB;
+import net.minecraft.util.LightCoordsUtil;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 @Environment(EnvType.CLIENT)
-public class DisplayBlockEntityRenderer implements BlockEntityRenderer<DisplayBlockEntity> {
-    
-    private static final Text NO_LAYER_AVAILABLE_TEXT = Text.translatable("gui.webstreamer.display.status.noLayerAvailable");
-    private static final Text UNKNOWN_FORMAT_TEXT = Text.translatable("gui.webstreamer.display.status.unknownFormat");
-    private static final Text NO_URL_TEXT = Text.translatable("gui.webstreamer.display.status.noUrl");
-    
-    private final GameRenderer gameRenderer = MinecraftClient.getInstance().gameRenderer;
-    private final TextRenderer textRenderer;
-    
+public class DisplayBlockEntityRenderer implements BlockEntityRenderer<DisplayBlockEntity, DisplayRenderState> {
+
+    private static final Component NO_LAYER_AVAILABLE_TEXT = Component.translatable("gui.webstreamer.display.status.noLayerAvailable");
+    private static final Component UNKNOWN_FORMAT_TEXT = Component.translatable("gui.webstreamer.display.status.unknownFormat");
+    private static final Component NO_URL_TEXT = Component.translatable("gui.webstreamer.display.status.noUrl");
+
+    /** Colour of the highlight drawn around displays while holding a display item. */
+    private static final int OUTLINE_COLOR = ARGB.colorFromFloat(1f, 235 / 255f, 168 / 255f, 0f);
+
+    private final Font font;
+
     @SuppressWarnings("unused")
-    public DisplayBlockEntityRenderer(BlockEntityRendererFactory.Context ctx) {
-        this.textRenderer = ctx.getTextRenderer();
+    public DisplayBlockEntityRenderer(BlockEntityRendererProvider.Context ctx) {
+        this.font = ctx.font();
     }
 
     @Override
-    public void render(DisplayBlockEntity entity, float tickDelta, MatrixStack matrices, VertexConsumerProvider vertexConsumers, int light, int overlay) {
-    
+    public DisplayRenderState createRenderState() {
+        return new DisplayRenderState();
+    }
+
+    @Override
+    public void extractRenderState(DisplayBlockEntity entity, DisplayRenderState state, float partialTicks,
+                                   Vec3 cameraPosition, ModelFeatureRenderer.@Nullable CrumblingOverlay breakProgress) {
+
+        BlockEntityRenderState.extractBase(entity, state, breakProgress);
+
+        // The video quad provides its own light; the block itself is invisible.
+        state.lightCoords = LightCoordsUtil.FULL_BRIGHT;
+        state.facing = entity.getBlockState().getValue(BlockStateProperties.HORIZONTAL_FACING);
+        state.renderType = null;
+        state.statusText = null;
+        state.outlineShape = null;
+
         DisplayRenderData renderData = (DisplayRenderData) entity.getRenderData();
         DisplayLayerManager layerManager = WebStreamerClientMod.DISPLAY_LAYERS;
-        
+
         DisplayUrl url = renderData.getUrl(layerManager.getResources().getExecutor());
-    
-        PlayerEntity player = MinecraftClient.getInstance().player;
-        
-        Text statusText = null;
-        
-        if (player != null) {
-    
-            boolean hasDisplayEquipped = StreamSupport.stream(player.getItemsEquipped().spliterator(), false)
-                    .map(ItemStack::getItem)
-                    .anyMatch(WebStreamerMod.DISPLAY_ITEM::equals);
-    
-            if (hasDisplayEquipped) {
-        
-                VoxelShape displayShape = entity.getCachedState().getOutlineShape(entity.getWorld(), entity.getPos());
-                if (displayShape != null) {
-                    matrices.push();
-                    WorldRendererInvoker.drawCuboidShapeOutline(matrices, vertexConsumers.getBuffer(RenderLayer.getLines()), displayShape, 0, 0, 0, 235 / 255f, 168 / 255f, 0f, 1f);
-                    matrices.pop();
-                }
-        
-                statusText = Text.literal(entity.getSource().getStatus());
-        
-            }
-            
+
+        Player player = Minecraft.getInstance().player;
+        if (player != null && isHoldingDisplay(player)) {
+            state.outlineShape = entity.getBlockState().getShape(entity.getLevel(), entity.getBlockPos());
+            state.statusText = Component.literal(entity.getSource().getStatus());
         }
-        
-        if (url != null) {
-            try {
-                
-                DisplayLayer layer = layerManager.getLayerForUrl(url);
-    
-                if (layer.isLost()) {
-                    // Each time a display get here and the layer is lost, and then we request
-                    // a URL reset for the render data. With twitch sources it should reset
-                    // and re-fetch a new URL for the playlist.
-                    entity.resetSourceUri();
-                    return;
-                }
-                
-                matrices.push();
-                Matrix4f positionMatrix = matrices.peek().getPositionMatrix();
-    
-                VertexConsumer buffer = vertexConsumers.getBuffer(layer.getRenderLayer());
-    
-                BlockPos pos = entity.getPos();
-                float audioDistance = entity.getAudioDistance();
-                float audioVolume = entity.getAudioVolume();
-                layer.pushAudioSource(pos, pos.getManhattanDistance(this.gameRenderer.getCamera().getBlockPos()), audioDistance, audioVolume);
-    
-                // Width/Height start coords
-                float ws = renderData.getWidthOffset();
-                float hs = renderData.getHeightOffset();
-                // Width/Height end coords
-                float we = ws + entity.getWidth();
-                float he = hs + entity.getHeight();
-    
-                switch (entity.getCachedState().get(Properties.HORIZONTAL_FACING)) {
-                    case NORTH -> {
-                        buffer.vertex(positionMatrix, we, hs, 0.95f).texture(0, 1).next();
-                        buffer.vertex(positionMatrix, ws, hs, 0.95f).texture(1, 1).next();
-                        buffer.vertex(positionMatrix, ws, he, 0.95f).texture(1, 0).next();
-                        buffer.vertex(positionMatrix, we, he, 0.95f).texture(0, 0).next();
-                    }
-                    case SOUTH -> {
-                        buffer.vertex(positionMatrix, ws, hs, 0.05f).texture(0, 1).next();
-                        buffer.vertex(positionMatrix, we, hs, 0.05f).texture(1, 1).next();
-                        buffer.vertex(positionMatrix, we, he, 0.05f).texture(1, 0).next();
-                        buffer.vertex(positionMatrix, ws, he, 0.05f).texture(0, 0).next();
-                    }
-                    case EAST -> {
-                        buffer.vertex(positionMatrix, 0.05f, hs, we).texture(0, 1).next();
-                        buffer.vertex(positionMatrix, 0.05f, hs, ws).texture(1, 1).next();
-                        buffer.vertex(positionMatrix, 0.05f, he, ws).texture(1, 0).next();
-                        buffer.vertex(positionMatrix, 0.05f, he, we).texture(0, 0).next();
-                    }
-                    case WEST -> {
-                        buffer.vertex(positionMatrix, 0.95f, hs, ws).texture(0, 1).next();
-                        buffer.vertex(positionMatrix, 0.95f, hs, we).texture(1, 1).next();
-                        buffer.vertex(positionMatrix, 0.95f, he, we).texture(1, 0).next();
-                        buffer.vertex(positionMatrix, 0.95f, he, ws).texture(0, 0).next();
-                    }
-                }
-    
-                matrices.pop();
-                
-            } catch (DisplayLayerManager.OutOfLayerException e) {
-                statusText = NO_LAYER_AVAILABLE_TEXT;
-            } catch (DisplayLayerManager.UnknownFormatException e) {
-                statusText = UNKNOWN_FORMAT_TEXT;
-            }
-        } else {
-            statusText = NO_URL_TEXT;
+
+        if (url == null) {
+            state.statusText = NO_URL_TEXT;
+            return;
         }
-    
-        if (statusText != null) {
-    
-            matrices.push();
-    
-            final float scaleFactor = 128f / Math.min(entity.getWidth(), entity.getHeight());
-            final float scale = 1f / scaleFactor;
-            final float halfWidth = this.textRenderer.getWidth(statusText) / scaleFactor / 2f;
-            final float halfHeight = this.textRenderer.fontHeight / scaleFactor / 2f;
-    
-            switch (entity.getCachedState().get(Properties.HORIZONTAL_FACING)) {
-                case NORTH -> matrices.translate(0.5f + halfWidth, 0.5f + halfHeight, 0.85f);
+
+        try {
+
+            DisplayLayer layer = layerManager.getLayerForUrl(url);
+
+            if (layer.isLost()) {
+                // Each time a display gets here and the layer is lost, we request a URL reset for
+                // the render data. With Twitch and YouTube sources it should re-fetch a new URL.
+                entity.resetSourceUri();
+                return;
+            }
+
+            layer.markUsed();
+
+            BlockPos pos = entity.getBlockPos();
+            layer.pushAudioSource(pos, (float) Vec3.atCenterOf(pos).distanceTo(cameraPosition),
+                    entity.getAudioDistance(), entity.getAudioVolume());
+
+            state.renderType = layer.getRenderType();
+            state.widthStart = renderData.getWidthOffset();
+            state.heightStart = renderData.getHeightOffset();
+            state.widthEnd = state.widthStart + entity.getWidth();
+            state.heightEnd = state.heightStart + entity.getHeight();
+
+        } catch (DisplayLayerManager.OutOfLayerException e) {
+            state.statusText = NO_LAYER_AVAILABLE_TEXT;
+        } catch (DisplayLayerManager.UnknownFormatException e) {
+            state.statusText = UNKNOWN_FORMAT_TEXT;
+        }
+
+    }
+
+    private static boolean isHoldingDisplay(Player player) {
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            if (player.getItemBySlot(slot).is(WebStreamerMod.DISPLAY_ITEM)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public void submit(DisplayRenderState state, PoseStack poseStack, SubmitNodeCollector collector, CameraRenderState camera) {
+
+        if (state.outlineShape != null) {
+            collector.submitShapeOutline(poseStack, state.outlineShape, RenderTypes.lines(), OUTLINE_COLOR, 1f, false);
+        }
+
+        if (state.renderType != null) {
+            this.submitVideoQuad(state, poseStack, collector);
+        }
+
+        if (state.statusText != null) {
+            this.submitStatusText(state, poseStack, collector);
+        }
+
+    }
+
+    private void submitVideoQuad(DisplayRenderState state, PoseStack poseStack, SubmitNodeCollector collector) {
+
+        // Width/Height start and end coords.
+        final float ws = state.widthStart;
+        final float hs = state.heightStart;
+        final float we = state.widthEnd;
+        final float he = state.heightEnd;
+        final int light = state.lightCoords;
+
+        collector.submitCustomGeometry(poseStack, state.renderType, (pose, buffer) -> {
+            switch (state.facing) {
+                case NORTH -> {
+                    quadVertex(buffer, pose, we, hs, 0.95f, 0, 1, light);
+                    quadVertex(buffer, pose, ws, hs, 0.95f, 1, 1, light);
+                    quadVertex(buffer, pose, ws, he, 0.95f, 1, 0, light);
+                    quadVertex(buffer, pose, we, he, 0.95f, 0, 0, light);
+                }
                 case SOUTH -> {
-                    matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(180));
-                    matrices.translate(-0.5f + halfWidth, 0.5f + halfHeight, -0.15f);
+                    quadVertex(buffer, pose, ws, hs, 0.05f, 0, 1, light);
+                    quadVertex(buffer, pose, we, hs, 0.05f, 1, 1, light);
+                    quadVertex(buffer, pose, we, he, 0.05f, 1, 0, light);
+                    quadVertex(buffer, pose, ws, he, 0.05f, 0, 0, light);
                 }
                 case EAST -> {
-                    matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(270));
-                    matrices.translate(0.5f + halfWidth, 0.5f + halfHeight, -0.15f);
+                    quadVertex(buffer, pose, 0.05f, hs, we, 0, 1, light);
+                    quadVertex(buffer, pose, 0.05f, hs, ws, 1, 1, light);
+                    quadVertex(buffer, pose, 0.05f, he, ws, 1, 0, light);
+                    quadVertex(buffer, pose, 0.05f, he, we, 0, 0, light);
                 }
                 case WEST -> {
-                    matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(90));
-                    matrices.translate(-0.5f + halfWidth, 0.5f + halfHeight, 0.85f);
+                    quadVertex(buffer, pose, 0.95f, hs, ws, 0, 1, light);
+                    quadVertex(buffer, pose, 0.95f, hs, we, 1, 1, light);
+                    quadVertex(buffer, pose, 0.95f, he, we, 1, 0, light);
+                    quadVertex(buffer, pose, 0.95f, he, ws, 0, 0, light);
                 }
+                default -> { }
             }
-    
-            matrices.scale(-scale, -scale, 1f);
-            this.textRenderer.draw(statusText, 0f, 0f, 0x00ffffff, false, matrices.peek().getPositionMatrix(), vertexConsumers, TextRenderer.TextLayerType.NORMAL, 0xBB222222, light);
-            matrices.pop();
-    
+        });
+
+    }
+
+    /** Emit one vertex in the entity vertex format the render type expects. */
+    private static void quadVertex(VertexConsumer buffer, PoseStack.Pose pose,
+                                   float x, float y, float z, float u, float v, int light) {
+        buffer.addVertex(pose, x, y, z)
+                .setColor(-1)
+                .setUv(u, v)
+                .setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(light)
+                .setNormal(pose, 0f, 0f, 1f);
+    }
+
+    private void submitStatusText(DisplayRenderState state, PoseStack poseStack, SubmitNodeCollector collector) {
+
+        poseStack.pushPose();
+
+        final float scaleFactor = 128f;
+        final float scale = 1f / scaleFactor;
+        final float halfWidth = this.font.width(state.statusText) / scaleFactor / 2f;
+        final float halfHeight = this.font.lineHeight / scaleFactor / 2f;
+
+        switch (state.facing) {
+            case NORTH -> poseStack.translate(0.5f + halfWidth, 0.5f + halfHeight, 0.85f);
+            case SOUTH -> {
+                poseStack.mulPose(Axis.YP.rotationDegrees(180));
+                poseStack.translate(-0.5f + halfWidth, 0.5f + halfHeight, -0.15f);
+            }
+            case EAST -> {
+                poseStack.mulPose(Axis.YP.rotationDegrees(270));
+                poseStack.translate(0.5f + halfWidth, 0.5f + halfHeight, -0.15f);
+            }
+            case WEST -> {
+                poseStack.mulPose(Axis.YP.rotationDegrees(90));
+                poseStack.translate(-0.5f + halfWidth, 0.5f + halfHeight, 0.85f);
+            }
+            default -> { }
         }
+
+        poseStack.scale(-scale, -scale, 1f);
+        collector.submitText(poseStack, 0f, 0f, state.statusText.getVisualOrderText(), false,
+                Font.DisplayMode.NORMAL, LightCoordsUtil.FULL_BRIGHT, 0xFFFFFFFF, 0xBB222222, 0);
+
+        poseStack.popPose();
 
     }
 

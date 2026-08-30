@@ -6,49 +6,53 @@ import fr.theorozier.webstreamer.display.DisplayNetworking;
 import fr.theorozier.webstreamer.display.source.DisplaySource;
 import fr.theorozier.webstreamer.display.source.RawDisplaySource;
 import fr.theorozier.webstreamer.display.source.TwitchDisplaySource;
+import fr.theorozier.webstreamer.display.source.YoutubeDisplaySource;
 import fr.theorozier.webstreamer.playlist.Playlist;
 import fr.theorozier.webstreamer.playlist.PlaylistQuality;
 import fr.theorozier.webstreamer.twitch.TwitchClient;
 import fr.theorozier.webstreamer.util.AsyncProcessor;
+import fr.theorozier.webstreamer.youtube.YoutubeClient;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.minecraft.client.gui.Drawable;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.gui.widget.CyclingButtonWidget;
-import net.minecraft.client.gui.widget.SliderWidget;
-import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.client.util.NarratorManager;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.screen.ScreenTexts;
-import net.minecraft.text.Text;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.CommonComponents;
+import net.minecraft.network.chat.Component;
+
 import java.net.URI;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 @Environment(EnvType.CLIENT)
 public class DisplayBlockScreen extends Screen {
 
-    private static final Text CONF_TEXT = Text.translatable("gui.webstreamer.display.conf");
-    private static final Text WIDTH_TEXT = Text.translatable("gui.webstreamer.display.width");
-    private static final Text HEIGHT_TEXT = Text.translatable("gui.webstreamer.display.height");
-    private static final Text SOURCE_TYPE_TEXT = Text.translatable("gui.webstreamer.display.sourceType");
-    private static final Text SOURCE_TYPE_RAW_TEXT = Text.translatable("gui.webstreamer.display.sourceType.raw");
-    private static final Text SOURCE_TYPE_TWITCH_TEXT = Text.translatable("gui.webstreamer.display.sourceType.twitch");
-    private static final Text SOURCE_TYPE_YOUTUBE_TEXT = Text.translatable("gui.webstreamer.display.sourceType.youtube");
-    private static final Text URL_TEXT = Text.translatable("gui.webstreamer.display.url");
-    private static final Text CHANNEL_TEXT = Text.translatable("gui.webstreamer.display.channel");
-    private static final Text MALFORMED_URL_TEXT = Text.translatable("gui.webstreamer.display.malformedUrl");
-    private static final Text NO_QUALITY_TEXT = Text.translatable("gui.webstreamer.display.noQuality");
-    private static final Text QUALITY_TEXT = Text.translatable("gui.webstreamer.display.quality");
+    private static final Component CONF_TEXT = Component.translatable("gui.webstreamer.display.conf");
+    private static final Component WIDTH_TEXT = Component.translatable("gui.webstreamer.display.width");
+    private static final Component HEIGHT_TEXT = Component.translatable("gui.webstreamer.display.height");
+    private static final Component SOURCE_TYPE_TEXT = Component.translatable("gui.webstreamer.display.sourceType");
+    private static final Component SOURCE_TYPE_RAW_TEXT = Component.translatable("gui.webstreamer.display.sourceType.raw");
+    private static final Component SOURCE_TYPE_TWITCH_TEXT = Component.translatable("gui.webstreamer.display.sourceType.twitch");
+    private static final Component SOURCE_TYPE_YOUTUBE_TEXT = Component.translatable("gui.webstreamer.display.sourceType.youtube");
+    private static final Component URL_TEXT = Component.translatable("gui.webstreamer.display.url");
+    private static final Component CHANNEL_TEXT = Component.translatable("gui.webstreamer.display.channel");
+    private static final Component VIDEO_TEXT = Component.translatable("gui.webstreamer.display.video");
+    private static final Component MALFORMED_URL_TEXT = Component.translatable("gui.webstreamer.display.malformedUrl");
+    private static final Component NO_QUALITY_TEXT = Component.translatable("gui.webstreamer.display.noQuality");
+    private static final Component QUALITY_TEXT = Component.translatable("gui.webstreamer.display.quality");
     private static final String AUDIO_DISTANCE_TEXT_KEY = "gui.webstreamer.display.audioDistance";
     private static final String AUDIO_VOLUME_TEXT_KEY = "gui.webstreamer.display.audioVolume";
 
-    private static final Text ERR_NO_TOKEN_TEXT = Text.translatable("gui.webstreamer.display.error.noToken");
-    private static final Text ERR_CHANNEL_NOT_FOUND_TEXT = Text.translatable("gui.webstreamer.display.error.channelNotFound");
-    private static final Text ERR_CHANNEL_OFFLINE_TEXT = Text.translatable("gui.webstreamer.display.error.channelOffline");
+    private static final Component ERR_NO_TOKEN_TEXT = Component.translatable("gui.webstreamer.display.error.noToken");
+    private static final Component ERR_CHANNEL_NOT_FOUND_TEXT = Component.translatable("gui.webstreamer.display.error.channelNotFound");
+    private static final Component ERR_CHANNEL_OFFLINE_TEXT = Component.translatable("gui.webstreamer.display.error.channelOffline");
+    private static final Component ERR_VIDEO_NOT_FOUND_TEXT = Component.translatable("gui.webstreamer.display.error.videoNotFound");
     private static final String ERR_UNKNOWN_TEXT_KEY = "gui.webstreamer.display.error.unknown";
 
     private final DisplayBlockEntity blockEntity;
@@ -57,17 +61,21 @@ public class DisplayBlockScreen extends Screen {
     private SourceScreen<?> sourceScreen;
     private SourceType sourceType;
 
+    /** Vertical space a source section may occupy below {@link #ySourceTop}, before the buttons. */
+    private static final int SOURCE_SECTION_HEIGHT = 70;
+
     private int xHalf;
     private int yTop;
     private int ySourceTop;
+    private int yButtons;
 
-    private TextFieldWidget displayWidthField;
-    private TextFieldWidget displayHeightField;
-    private CyclingButtonWidget<SourceType> sourceTypeButton;
+    private EditBox displayWidthField;
+    private EditBox displayHeightField;
+    private CycleButton<SourceType> sourceTypeButton;
     private AudioDistanceSliderWidget audioDistanceSlider;
     private AudioVolumeSliderWidget audioVolumeSlider;
-    private ButtonWidget doneButton;
-    private ButtonWidget cancelButton;
+    private Button doneButton;
+    private Button cancelButton;
 
     private float displayWidth;
     private float displayHeight;
@@ -76,7 +84,7 @@ public class DisplayBlockScreen extends Screen {
 
     public DisplayBlockScreen(DisplayBlockEntity blockEntity) {
 
-        super(NarratorManager.EMPTY);
+        super(CommonComponents.EMPTY);
         this.blockEntity = blockEntity;
 
         DisplaySource source = blockEntity.getSource();
@@ -86,12 +94,10 @@ public class DisplayBlockScreen extends Screen {
         } else if (source instanceof TwitchDisplaySource twitchSource) {
             this.sourceType = SourceType.TWITCH;
             this.sourceScreen = new TwitchSourceScreen(new TwitchDisplaySource(twitchSource));
-        }
-        else if (source instanceof YoutubeDisplaySource youtubeSource) {
+        } else if (source instanceof YoutubeDisplaySource youtubeSource) {
             this.sourceType = SourceType.YOUTUBE;
             this.sourceScreen = new YoutubeSourceScreen(new YoutubeDisplaySource(youtubeSource));
-        }
-        else {
+        } else {
             this.sourceType = SourceType.RAW;
             this.sourceScreen = new RawSourceScreen();
         }
@@ -105,8 +111,8 @@ public class DisplayBlockScreen extends Screen {
 
     private void setSourceScreen(SourceScreen<?> sourceScreen) {
         this.sourceScreen = sourceScreen;
-        if (this.client != null) {
-            this.init(this.client, this.width, this.height);
+        if (this.minecraft != null) {
+            this.rebuildWidgets();
         }
     }
 
@@ -116,46 +122,47 @@ public class DisplayBlockScreen extends Screen {
         this.xHalf = this.width / 2;
         this.yTop = 60;
         this.ySourceTop = 130;
+        // Anchored below the source section rather than to a fraction of the screen height: the
+        // quality slider reaches ySourceTop + 70, which a height-relative position overlaps on any
+        // screen shorter than ~300 scaled pixels. Minecraft guarantees at least 240, so the
+        // resulting 212..232 band always fits.
+        this.yButtons = this.ySourceTop + SOURCE_SECTION_HEIGHT + 12;
 
-        String displayWidthRaw = this.displayWidthField == null ? Float.toString(this.displayWidth) : this.displayWidthField.getText();
-        String displayHeightRaw = this.displayHeightField == null ? Float.toString(this.displayHeight) : this.displayHeightField.getText();
+        String displayWidthRaw = this.displayWidthField == null ? Float.toString(this.displayWidth) : this.displayWidthField.getValue();
+        String displayHeightRaw = this.displayHeightField == null ? Float.toString(this.displayHeight) : this.displayHeightField.getValue();
 
-        this.displayWidthField = new TextFieldWidget(this.textRenderer, xHalf - 154, yTop + 11, 50, 18, Text.empty());
-        this.displayWidthField.setText(displayWidthRaw);
-        this.displayWidthField.setChangedListener(this::onDisplayWidthChanged);
-        this.addDrawableChild(this.displayWidthField);
-        this.addSelectableChild(this.displayWidthField);
+        this.displayWidthField = new EditBox(this.font, xHalf - 154, yTop + 11, 50, 18, CommonComponents.EMPTY);
+        this.displayWidthField.setValue(displayWidthRaw);
+        this.displayWidthField.setResponder(this::onDisplayWidthChanged);
+        this.addRenderableWidget(this.displayWidthField);
 
-        this.displayHeightField = new TextFieldWidget(this.textRenderer, xHalf - 96, yTop + 11, 50, 18, Text.empty());
-        this.displayHeightField.setText(displayHeightRaw);
-        this.displayHeightField.setChangedListener(this::onDisplayHeightChanged);
-        this.addDrawableChild(this.displayHeightField);
-        this.addSelectableChild(this.displayHeightField);
+        this.displayHeightField = new EditBox(this.font, xHalf - 96, yTop + 11, 50, 18, CommonComponents.EMPTY);
+        this.displayHeightField.setValue(displayHeightRaw);
+        this.displayHeightField.setResponder(this::onDisplayHeightChanged);
+        this.addRenderableWidget(this.displayHeightField);
 
-        this.sourceTypeButton = CyclingButtonWidget.builder(SourceType::getText)
-                .values(SourceType.values())
-                .build(xHalf - 38, yTop + 10, 192, 20, SOURCE_TYPE_TEXT, this::onSourceTypeChanged);
+        this.sourceTypeButton = CycleButton.builder(SourceType::getText, this.sourceType)
+                .withValues(SourceType.values())
+                .create(xHalf - 38, yTop + 10, 192, 20, SOURCE_TYPE_TEXT, this::onSourceTypeChanged);
 
         this.sourceTypeButton.setValue(this.sourceType);
-        this.addDrawableChild(this.sourceTypeButton);
+        this.addRenderableWidget(this.sourceTypeButton);
 
         this.audioDistanceSlider = new AudioDistanceSliderWidget(xHalf - 154, yTop + 36, 150, 20, this.displayAudioDistance, 64);
         this.audioDistanceSlider.setChangedListener(dist -> this.displayAudioDistance = dist);
-        this.addDrawableChild(this.audioDistanceSlider);
+        this.addRenderableWidget(this.audioDistanceSlider);
 
         this.audioVolumeSlider = new AudioVolumeSliderWidget(xHalf + 4, yTop + 36, 150, 20, this.displayAudioVolume);
         this.audioVolumeSlider.setChangedListener(volume -> this.displayAudioVolume = volume);
-        this.addDrawableChild(this.audioVolumeSlider);
-        
-        this.doneButton = ButtonWidget.builder(ScreenTexts.DONE, button -> {
-            this.commitAndClose();
-        }).dimensions(xHalf - 4 - 150, height / 4 + 120 + 12, 150, 20).build();
-        this.addDrawableChild(this.doneButton);
+        this.addRenderableWidget(this.audioVolumeSlider);
 
-        this.cancelButton = ButtonWidget.builder(ScreenTexts.CANCEL, button -> {
-            this.close();
-        }).dimensions(xHalf + 4, height / 4 + 120 + 12, 150, 20).build();
-        this.addDrawableChild(this.cancelButton);
+        this.doneButton = Button.builder(CommonComponents.GUI_DONE, button -> this.commitAndClose())
+                .bounds(xHalf - 4 - 150, yButtons, 150, 20).build();
+        this.addRenderableWidget(this.doneButton);
+
+        this.cancelButton = Button.builder(CommonComponents.GUI_CANCEL, button -> this.onClose())
+                .bounds(xHalf + 4, yButtons, 150, 20).build();
+        this.addRenderableWidget(this.cancelButton);
 
         if (this.sourceScreen != null) {
             this.sourceScreen.init();
@@ -179,7 +186,7 @@ public class DisplayBlockScreen extends Screen {
         }
     }
 
-    private void onSourceTypeChanged(CyclingButtonWidget<SourceType> button, SourceType type) {
+    private void onSourceTypeChanged(CycleButton<SourceType> button, SourceType type) {
         if (type != this.sourceType) {
             this.sourceType = type;
             this.setSourceScreen(switch (type) {
@@ -199,26 +206,23 @@ public class DisplayBlockScreen extends Screen {
             }
             DisplayNetworking.sendDisplayUpdate(this.blockEntity);
         }
-        this.close();
+        this.onClose();
     }
 
     @Override
-    public void render(MatrixStack matrices, int mouseX, int mouseY, float delta) {
-        this.renderBackground(matrices);
-        drawCenteredTextWithShadow(matrices, this.textRenderer, CONF_TEXT, xHalf, 20, 0xFFFFFF);
-        drawTextWithShadow(matrices, this.textRenderer, WIDTH_TEXT, xHalf - 154, yTop + 1, 0xA0A0A0);
-        drawTextWithShadow(matrices, this.textRenderer, HEIGHT_TEXT, xHalf - 96, yTop + 1, 0xA0A0A0);
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        graphics.centeredText(this.font, CONF_TEXT, xHalf, 20, 0xFFFFFFFF);
+        graphics.text(this.font, WIDTH_TEXT, xHalf - 154, yTop + 1, 0xFFA0A0A0);
+        graphics.text(this.font, HEIGHT_TEXT, xHalf - 96, yTop + 1, 0xFFA0A0A0);
         if (this.sourceScreen != null) {
-            this.sourceScreen.render(matrices, mouseX, mouseY, delta);
+            this.sourceScreen.extractRenderState(graphics, mouseX, mouseY, delta);
         }
-        super.render(matrices, mouseX, mouseY, delta);
     }
 
     @Override
     public void tick() {
         super.tick();
-        this.displayWidthField.tick();
-        this.displayHeightField.tick();
         this.doneButton.active = Float.isFinite(this.displayWidth) && Float.isFinite(this.displayHeight);
         if (this.sourceScreen != null) {
             this.sourceScreen.tick();
@@ -228,18 +232,24 @@ public class DisplayBlockScreen extends Screen {
         }
     }
 
+    @Override
+    public void removed() {
+        super.removed();
+        this.executor.shutdownNow();
+    }
+
     private enum SourceType {
 
         RAW(SOURCE_TYPE_RAW_TEXT),
-        TWITCH(SOURCE_TYPE_TWITCH_TEXT);
+        TWITCH(SOURCE_TYPE_TWITCH_TEXT),
         YOUTUBE(SOURCE_TYPE_YOUTUBE_TEXT);
 
-        private final Text text;
-        SourceType(Text text) {
+        private final Component text;
+        SourceType(Component text) {
             this.text = text;
         }
 
-        public Text getText() {
+        public Component getText() {
             return text;
         }
 
@@ -248,7 +258,7 @@ public class DisplayBlockScreen extends Screen {
     /**
      * A basic source screen.
      */
-    private abstract static class SourceScreen<S extends DisplaySource> implements Drawable {
+    private abstract static class SourceScreen<S extends DisplaySource> {
 
         protected final S source;
 
@@ -259,6 +269,7 @@ public class DisplayBlockScreen extends Screen {
         abstract boolean valid();
         abstract void init();
         abstract void tick();
+        abstract void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta);
 
     }
 
@@ -267,7 +278,7 @@ public class DisplayBlockScreen extends Screen {
      */
     private class RawSourceScreen extends SourceScreen<RawDisplaySource> {
 
-        private TextFieldWidget urlField;
+        private EditBox urlField;
 
         private final AsyncProcessor<String, URI, IllegalArgumentException> asyncUrl = new AsyncProcessor<>(URI::create);
 
@@ -289,30 +300,28 @@ public class DisplayBlockScreen extends Screen {
 
             boolean first = (this.urlField == null);
 
-            this.urlField = new TextFieldWidget(textRenderer, xHalf - 154, ySourceTop + 10, 308, 20, this.urlField, Text.empty());
+            this.urlField = new EditBox(font, xHalf - 154, ySourceTop + 10, 308, 20, this.urlField, CommonComponents.EMPTY);
             this.urlField.setMaxLength(32000);
-            this.urlField.setChangedListener(this::onUrlChanged);
-            addSelectableChild(this.urlField);
+            this.urlField.setResponder(this::onUrlChanged);
             setInitialFocus(this.urlField);
-            addDrawableChild(this.urlField);
+            addRenderableWidget(this.urlField);
 
             if (first) {
-                this.urlField.setText(Objects.toString(this.source.getUri(), ""));
+                this.urlField.setValue(Objects.toString(this.source.getUri(), ""));
             }
 
         }
 
         @Override
-        public void render(MatrixStack matrices, int mouseX, int mouseY, float delta) {
-            drawTextWithShadow(matrices, textRenderer, URL_TEXT, xHalf - 154, ySourceTop, 0xA0A0A0);
+        public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+            graphics.text(font, URL_TEXT, xHalf - 154, ySourceTop, 0xFFA0A0A0);
             if (this.source.getUri() == null) {
-                drawCenteredTextWithShadow(matrices, textRenderer, MALFORMED_URL_TEXT, xHalf, ySourceTop + 50, 0xFF6052);
+                graphics.centeredText(font, MALFORMED_URL_TEXT, xHalf, ySourceTop + 50, 0xFFFF6052);
             }
         }
 
         @Override
         public void tick() {
-            this.urlField.tick();
             this.asyncUrl.fetch(executor, this.source::setUri, exc -> this.source.setUri(null));
         }
 
@@ -321,14 +330,26 @@ public class DisplayBlockScreen extends Screen {
         }
 
     }
-private class YoutubeSourceScreen extends SourceScreen<YoutubeDisplaySource> {
 
-        private TextFieldWidget urlField;
+    /**
+     * Screen for YouTube sources. Mirrors the Twitch screen: the pasted URL (or bare video id) is
+     * resolved into an HLS playlist whose variants become the selectable qualities.
+     */
+    private class YoutubeSourceScreen extends SourceScreen<YoutubeDisplaySource> {
 
-        private final AsyncProcessor<String, URI, IllegalArgumentException> asyncUrl = new AsyncProcessor<>(URI::create);
+        private EditBox videoField;
+        private QualitySliderWidget qualitySlider;
+
+        private String firstQuality;
+
+        private final AsyncProcessor<String, Playlist, YoutubeClient.PlaylistException> asyncPlaylist;
+        private Playlist playlist;
+        private Component playlistError;
 
         YoutubeSourceScreen(YoutubeDisplaySource source) {
             super(source);
+            this.firstQuality = source.getQuality();
+            this.asyncPlaylist = new AsyncProcessor<>(WebStreamerClientMod.YOUTUBE_CLIENT::requestPlaylist);
         }
 
         YoutubeSourceScreen() {
@@ -337,56 +358,96 @@ private class YoutubeSourceScreen extends SourceScreen<YoutubeDisplaySource> {
 
         @Override
         public boolean valid() {
-            return this.asyncUrl.idle();
+            return this.asyncPlaylist.idle();
         }
 
         @Override
         public void init() {
 
-            boolean first = (this.urlField == null);
+            boolean first = (this.videoField == null);
 
-            this.urlField = new TextFieldWidget(textRenderer, xHalf - 154, ySourceTop + 10, 308, 20, this.urlField, LiteralText.EMPTY);
-            this.urlField.setMaxLength(32000);
-            this.urlField.setChangedListener(this::onUrlChanged);
-            addSelectableChild(this.urlField);
-            setInitialFocus(this.urlField);
-            addDrawableChild(this.urlField);
+            this.videoField = new EditBox(font, xHalf - 154, ySourceTop + 10, 308, 20, this.videoField, CommonComponents.EMPTY);
+            this.videoField.setMaxLength(256);
+            this.videoField.setResponder(this::onVideoChanged);
+            setInitialFocus(this.videoField);
+            addRenderableWidget(this.videoField);
+
+            this.qualitySlider = new QualitySliderWidget(xHalf - 154, ySourceTop + 50, 308, 20, this.qualitySlider);
+            this.qualitySlider.setChangedListener(this::onQualityChanged);
+            this.updateQualitySlider();
+            addRenderableWidget(this.qualitySlider);
 
             if (first) {
-                this.urlField.setText(Objects.toString(this.source.getUri(), ""));
+                this.videoField.setValue(Objects.toString(this.source.getVideo(), ""));
             }
 
         }
 
         @Override
-        public void render(MatrixStack matrices, int mouseX, int mouseY, float delta) {
-            drawTextWithShadow(matrices, textRenderer, URL_TEXT, xHalf - 154, ySourceTop, 0xA0A0A0);
-            if (this.source.getUri() == null) {
-                drawCenteredText(matrices, textRenderer, MALFORMED_URL_TEXT, xHalf, ySourceTop + 50, 0xFF6052);
+        public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+            graphics.text(font, VIDEO_TEXT, xHalf - 154, ySourceTop, 0xFFA0A0A0);
+            if (this.playlistError == null) {
+                graphics.text(font, QUALITY_TEXT, xHalf - 154, ySourceTop + 40, 0xFFA0A0A0);
+            } else {
+                graphics.centeredText(font, this.playlistError, xHalf, ySourceTop + 50, 0xFFFF6052);
             }
         }
 
         @Override
         public void tick() {
-            this.urlField.tick();
-            this.asyncUrl.fetch(executor, this.source::setUri, exc -> this.source.setUri(null));
+
+            this.asyncPlaylist.fetch(executor, pl -> {
+                this.playlist = pl;
+                this.qualitySlider.setQualities(pl.getQualities());
+                if (this.firstQuality != null) {
+                    this.qualitySlider.setQuality(this.firstQuality);
+                    this.firstQuality = null;
+                }
+                this.playlistError = null;
+                this.updateQualitySlider();
+            }, exc -> {
+                this.playlist = null;
+                this.qualitySlider.setQualities(null);
+                this.playlistError = switch (exc.getExceptionType()) {
+                    case UNKNOWN -> Component.translatable(ERR_UNKNOWN_TEXT_KEY, "");
+                    case NO_TOKEN -> ERR_NO_TOKEN_TEXT;
+                    case NOT_FOUND -> ERR_VIDEO_NOT_FOUND_TEXT;
+                };
+                this.updateQualitySlider();
+            });
+
         }
 
-        private void onUrlChanged(String rawUrl) {
-            this.asyncUrl.push(rawUrl);
+        private void onVideoChanged(String video) {
+            if (!video.isBlank()) {
+                this.asyncPlaylist.push(video);
+            }
+        }
+
+        private void onQualityChanged(PlaylistQuality quality) {
+            if (quality == null) {
+                this.source.clearVideoQuality();
+            } else if (this.playlist != null) {
+                this.source.setVideoQuality(this.playlist.getChannel(), quality.name());
+            }
+        }
+
+        private void updateQualitySlider() {
+            this.qualitySlider.visible = (this.playlistError == null);
         }
 
     }
+
     private class TwitchSourceScreen extends SourceScreen<TwitchDisplaySource> {
 
-        private TextFieldWidget channelField;
+        private EditBox channelField;
         private QualitySliderWidget qualitySlider;
-        
+
         private String firstQuality;
 
         private final AsyncProcessor<String, Playlist, TwitchClient.PlaylistException> asyncPlaylist;
         private Playlist playlist;
-        private Text playlistError;
+        private Component playlistError;
 
         TwitchSourceScreen(TwitchDisplaySource source) {
             super(source);
@@ -408,39 +469,35 @@ private class YoutubeSourceScreen extends SourceScreen<YoutubeDisplaySource> {
 
             boolean first = (this.channelField == null);
 
-            this.channelField = new TextFieldWidget(textRenderer, xHalf - 154, ySourceTop + 10, 308, 20, this.channelField, Text.empty());
+            this.channelField = new EditBox(font, xHalf - 154, ySourceTop + 10, 308, 20, this.channelField, CommonComponents.EMPTY);
             this.channelField.setMaxLength(64);
-            this.channelField.setChangedListener(this::onChannelChanged);
-            addSelectableChild(this.channelField);
+            this.channelField.setResponder(this::onChannelChanged);
             setInitialFocus(this.channelField);
-            addDrawableChild(this.channelField);
-    
+            addRenderableWidget(this.channelField);
+
             this.qualitySlider = new QualitySliderWidget(xHalf - 154, ySourceTop + 50, 308, 20, this.qualitySlider);
             this.qualitySlider.setChangedListener(this::onQualityChanged);
             this.updateQualitySlider();
-            addSelectableChild(this.qualitySlider);
-            addDrawableChild(this.qualitySlider);
+            addRenderableWidget(this.qualitySlider);
 
             if (first) {
-                this.channelField.setText(Objects.toString(this.source.getChannel(), ""));
+                this.channelField.setValue(Objects.toString(this.source.getChannel(), ""));
             }
 
         }
 
         @Override
-        public void render(MatrixStack matrices, int mouseX, int mouseY, float delta) {
-            drawTextWithShadow(matrices, textRenderer, CHANNEL_TEXT, xHalf - 154, ySourceTop, 0xA0A0A0);
+        public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+            graphics.text(font, CHANNEL_TEXT, xHalf - 154, ySourceTop, 0xFFA0A0A0);
             if (this.playlistError == null) {
-                drawTextWithShadow(matrices, textRenderer, QUALITY_TEXT, xHalf - 154, ySourceTop + 40, 0xA0A0A0);
+                graphics.text(font, QUALITY_TEXT, xHalf - 154, ySourceTop + 40, 0xFFA0A0A0);
             } else {
-                drawCenteredTextWithShadow(matrices, textRenderer, this.playlistError, xHalf, ySourceTop + 50, 0xFF6052);
+                graphics.centeredText(font, this.playlistError, xHalf, ySourceTop + 50, 0xFFFF6052);
             }
         }
 
         @Override
         public void tick() {
-
-            this.channelField.tick();
 
             this.asyncPlaylist.fetch(executor, pl -> {
                 this.playlist = pl;
@@ -455,7 +512,7 @@ private class YoutubeSourceScreen extends SourceScreen<YoutubeDisplaySource> {
                 this.playlist = null;
                 this.qualitySlider.setQualities(null);
                 this.playlistError = switch (exc.getExceptionType()) {
-                    case UNKNOWN -> Text.translatable(ERR_UNKNOWN_TEXT_KEY, "");
+                    case UNKNOWN -> Component.translatable(ERR_UNKNOWN_TEXT_KEY, "");
                     case NO_TOKEN -> ERR_NO_TOKEN_TEXT;
                     case CHANNEL_NOT_FOUND -> ERR_CHANNEL_NOT_FOUND_TEXT;
                     case CHANNEL_OFFLINE -> ERR_CHANNEL_OFFLINE_TEXT;
@@ -482,36 +539,36 @@ private class YoutubeSourceScreen extends SourceScreen<YoutubeDisplaySource> {
         }
 
     }
-    
-    private static class QualitySliderWidget extends SliderWidget {
+
+    private static class QualitySliderWidget extends AbstractSliderButton {
 
         private int qualityIndex = -1;
         private List<PlaylistQuality> qualities;
         private Consumer<PlaylistQuality> changedListener;
 
         public QualitySliderWidget(int x, int y, int width, int height, QualitySliderWidget previousSlider) {
-            super(x, y, width, height, Text.empty(), 0.0);
+            super(x, y, width, height, CommonComponents.EMPTY, 0.0);
             if (previousSlider != null && previousSlider.qualities != null) {
                 this.setQualities(previousSlider.qualities);
                 this.qualityIndex = previousSlider.qualityIndex;
-                this.value = (double) this.qualityIndex  / (double) (this.qualities.size() - 1);
+                this.value = (double) this.qualityIndex / (double) (this.qualities.size() - 1);
                 this.updateMessage();
             } else {
                 this.setQualities(null);
             }
         }
-    
+
         public void setQualities(List<PlaylistQuality> qualities) {
             this.qualities = qualities;
             this.applyValue();
             this.updateMessage();
         }
-        
+
         public void setQuality(String quality) {
             for (int i = 0; i < this.qualities.size(); i++) {
                 if (this.qualities.get(i).name().equals(quality)) {
                     this.qualityIndex = i;
-                    this.value = (double) this.qualityIndex  / (double) (this.qualities.size() - 1);
+                    this.value = (double) this.qualityIndex / (double) (this.qualities.size() - 1);
                     this.updateMessage();
                     if (this.changedListener != null) {
                         this.changedListener.accept(this.qualities.get(i));
@@ -530,7 +587,7 @@ private class YoutubeSourceScreen extends SourceScreen<YoutubeDisplaySource> {
             if (this.qualityIndex < 0) {
                 this.setMessage(NO_QUALITY_TEXT);
             } else {
-                this.setMessage(Text.literal(this.qualities.get(this.qualityIndex).name()));
+                this.setMessage(Component.literal(this.qualities.get(this.qualityIndex).name()));
             }
         }
 
@@ -545,7 +602,7 @@ private class YoutubeSourceScreen extends SourceScreen<YoutubeDisplaySource> {
                 }
             } else {
                 this.qualityIndex = (int) Math.round(this.value * (this.qualities.size() - 1));
-                this.value = (double) this.qualityIndex  / (double) (this.qualities.size() - 1);
+                this.value = (double) this.qualityIndex / (double) (this.qualities.size() - 1);
                 this.active = true;
                 if (this.changedListener != null) {
                     this.changedListener.accept(this.qualities.get(this.qualityIndex));
@@ -554,62 +611,66 @@ private class YoutubeSourceScreen extends SourceScreen<YoutubeDisplaySource> {
         }
 
     }
-    
-    private static class AudioDistanceSliderWidget extends SliderWidget {
-        
+
+    private static class AudioDistanceSliderWidget extends AbstractSliderButton {
+
         private final float maxDistance;
         private Consumer<Float> changedListener;
-        
+
         public AudioDistanceSliderWidget(int x, int y, int width, int height, float distance, float maxDistance) {
-            super(x, y, width, height, Text.empty(), distance / maxDistance);
+            super(x, y, width, height, CommonComponents.EMPTY, distance / maxDistance);
             this.maxDistance = maxDistance;
             this.updateMessage();
         }
-        
+
         public void setChangedListener(Consumer<Float> changedListener) {
             this.changedListener = changedListener;
         }
-        
+
         private float getDistance() {
             return (float) (this.value * this.maxDistance);
         }
-        
+
         @Override
         protected void updateMessage() {
-            this.setMessage(Text.translatable(AUDIO_DISTANCE_TEXT_KEY).append(": ").append(Integer.toString((int) this.getDistance())));
+            this.setMessage(Component.translatable(AUDIO_DISTANCE_TEXT_KEY).append(": ").append(Integer.toString((int) this.getDistance())));
         }
-        
+
         @Override
         protected void applyValue() {
-            this.changedListener.accept(this.getDistance());
+            if (this.changedListener != null) {
+                this.changedListener.accept(this.getDistance());
+            }
         }
-        
+
     }
-    
-    private static class AudioVolumeSliderWidget extends SliderWidget {
-        
+
+    private static class AudioVolumeSliderWidget extends AbstractSliderButton {
+
         private Consumer<Float> changedListener;
-    
+
         public AudioVolumeSliderWidget(int x, int y, int width, int height, float value) {
-            super(x, y, width, height, Text.empty(), value);
+            super(x, y, width, height, CommonComponents.EMPTY, value);
             this.updateMessage();
         }
-    
+
         public void setChangedListener(Consumer<Float> changedListener) {
             this.changedListener = changedListener;
         }
-    
+
         @Override
         protected void updateMessage() {
-            Text text = (this.value == (this.active ? 1 : 0)) ? ScreenTexts.OFF : Text.literal((int)(this.value * 100.0) + "%");
-            this.setMessage(Text.translatable(AUDIO_VOLUME_TEXT_KEY).append(": ").append(text));
+            Component text = (this.value == 0) ? CommonComponents.OPTION_OFF : Component.literal((int) (this.value * 100.0) + "%");
+            this.setMessage(Component.translatable(AUDIO_VOLUME_TEXT_KEY).append(": ").append(text));
         }
-    
+
         @Override
         protected void applyValue() {
-            this.changedListener.accept((float) this.value);
+            if (this.changedListener != null) {
+                this.changedListener.accept((float) this.value);
+            }
         }
-        
+
     }
 
 }

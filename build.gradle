@@ -1,9 +1,11 @@
 plugins {
-	id 'fabric-loom' version '1.0-SNAPSHOT'
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 	id 'maven-publish'
 }
 
-archivesBaseName = project.archives_base_name
+base {
+	archivesName = project.archives_base_name
+}
 version = project.mod_version
 group = project.maven_group
 
@@ -19,43 +21,47 @@ dependencies {
 
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
-	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 
 	// Fabric API. This is technically optional, but you probably want it anyway.
-	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 
 	implementation "io.lindstrom:m3u8-parser:${project.m3u8_parser_version}"
-	implementation "org.bytedeco:javacv-platform:${project.javacv_version}"
-
 	include "io.lindstrom:m3u8-parser:${project.m3u8_parser_version}"
-	include "org.bytedeco:javacv:${project.javacv_version}"
-	include "org.bytedeco:javacpp:${project.javacv_version}"
-	include "org.bytedeco:javacpp:${project.javacv_version}:linux-arm64"
-	include "org.bytedeco:javacpp:${project.javacv_version}:linux-x86_64"
-	include "org.bytedeco:javacpp:${project.javacv_version}:macosx-arm64"
-	include "org.bytedeco:javacpp:${project.javacv_version}:macosx-x86_64"
-	include "org.bytedeco:javacpp:${project.javacv_version}:windows-x86_64"
-	include "org.bytedeco:ffmpeg:5.0-${project.javacv_version}"
-	include "org.bytedeco:ffmpeg:5.0-${project.javacv_version}:linux-arm64"
-	include "org.bytedeco:ffmpeg:5.0-${project.javacv_version}:linux-x86_64"
-	include "org.bytedeco:ffmpeg:5.0-${project.javacv_version}:macosx-arm64"
-	include "org.bytedeco:ffmpeg:5.0-${project.javacv_version}:macosx-x86_64"
-	include "org.bytedeco:ffmpeg:5.0-${project.javacv_version}:windows-x86_64"
+
+	// JavaCV/FFmpeg, declared per artifact so that the exact same set is both on the development
+	// classpath and nested into the released jar. javacv-platform is deliberately avoided: it drags
+	// in every other Bytedeco binding (OpenCV, Tesseract, ...) which this mod never touches.
+	def bytedeco = [
+			"org.bytedeco:javacv:${project.javacv_version}",
+			"org.bytedeco:javacpp:${project.javacv_version}",
+			"org.bytedeco:ffmpeg:${project.ffmpeg_version}",
+	]
+	def bytedecoNatives = ["linux-arm64", "linux-x86_64", "macosx-arm64", "macosx-x86_64", "windows-x86_64"].collectMany { platform ->
+		[
+				"org.bytedeco:javacpp:${project.javacv_version}:${platform}",
+				"org.bytedeco:ffmpeg:${project.ffmpeg_version}:${platform}",
+		]
+	}
+
+	(bytedeco + bytedecoNatives).each {
+		implementation it
+		include it
+	}
 
 }
 
 processResources {
-	inputs.property "version", project.version
+	def version = project.version
+	inputs.property "version", version
 
 	filesMatching("fabric.mod.json") {
-		expand "version": project.version
+		expand "version": version
 	}
 }
 
 tasks.withType(JavaCompile).configureEach {
-	// Minecraft 1.18 (1.18-pre2) upwards uses Java 17.
-	it.options.release = 17
+	it.options.release = 25
 }
 
 java {
@@ -64,20 +70,23 @@ java {
 	// If you remove this line, sources will not be generated.
 	withSourcesJar()
 
-	sourceCompatibility = JavaVersion.VERSION_17
-	targetCompatibility = JavaVersion.VERSION_17
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
 }
 
 jar {
+	def projectName = project.base.archivesName.get()
+	inputs.property "projectName", projectName
+
 	from("LICENSE") {
-		rename { "${it}_${base.archivesName.get()}"}
+		rename { "${it}_$projectName"}
 	}
 }
 
 // configure the maven publication
 publishing {
 	publications {
-		mavenJava(MavenPublication) {
+		create("mavenJava", MavenPublication) {
 			from components.java
 		}
 	}
@@ -94,3 +103,5 @@ publishing {
 assemble {
 	version += "-${project.minecraft_version}-release"
 }
+
+

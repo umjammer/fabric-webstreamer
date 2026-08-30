@@ -4,6 +4,7 @@ import fr.theorozier.webstreamer.WebStreamerMod;
 import fr.theorozier.webstreamer.display.audio.AudioStreamingBuffer;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import org.bytedeco.ffmpeg.global.avutil;
 import org.bytedeco.javacv.FFmpegFrameGrabber;
 import org.bytedeco.javacv.Frame;
 
@@ -64,6 +65,9 @@ public class FrameGrabber {
 			ByteArrayInputStream grabberStream = new ByteArrayInputStream(this.buffer.array(), this.buffer.position(), this.buffer.remaining());
 
 			this.grabber = new FFmpegFrameGrabber(grabberStream);
+			// Decode straight to RGBA so that FFmpeg's (SIMD accelerated) scaler does the colour
+			// conversion, and the texture upload becomes a plain row copy.
+			this.grabber.setPixelFormat(avutil.AV_PIX_FMT_RGBA);
 			this.grabber.startUnsafe();
 
 			this.tempAudioBuffer = this.pools.allocAudioBuffer();

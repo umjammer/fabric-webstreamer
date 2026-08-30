@@ -6,6 +6,7 @@
   "gui.webstreamer.display.sourceType": "Source type",
   "gui.webstreamer.display.sourceType.raw": "Raw URL",
   "gui.webstreamer.display.sourceType.twitch": "Twitch",
+  "gui.webstreamer.display.sourceType.youtube": "Youtube",
   "gui.webstreamer.display.url": "URL (.m3u8, .jpeg, .jpg, .bmp, .png)",
   "gui.webstreamer.display.channel": "Channel",
   "gui.webstreamer.display.malformedUrl": "Error: malformed URL",
@@ -19,5 +20,8 @@
   "gui.webstreamer.display.error.unknown": "Unknown error: {0}",
   "gui.webstreamer.display.status.noLayerAvailable": "No render layer available",
   "gui.webstreamer.display.status.unknownFormat": "URL format is not recognized",
-  "gui.webstreamer.display.status.noUrl": "No URL"
+  "gui.webstreamer.display.status.noUrl": "No URL",
+  "itemGroup.webstreamer.group": "WebStreamer",
+  "gui.webstreamer.display.video": "Video (URL or id)",
+  "gui.webstreamer.display.error.videoNotFound": "Error: video not found or unavailable"
 }
