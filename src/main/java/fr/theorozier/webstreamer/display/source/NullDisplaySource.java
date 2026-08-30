@@ -3,8 +3,6 @@ package fr.theorozier.webstreamer.display.source;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
-import java.net.URI;
-
 public class NullDisplaySource implements DisplaySource {
 
 	public static final NullDisplaySource INSTANCE = new NullDisplaySource();
@@ -19,7 +17,7 @@ public class NullDisplaySource implements DisplaySource {
 	}
 
 	@Override
-	public URI getUri() {
+	public StreamSpec getStream() {
 		return null;
 	}
 

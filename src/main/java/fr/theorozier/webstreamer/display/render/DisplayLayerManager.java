@@ -32,6 +32,12 @@ public class DisplayLayerManager {
     
     @NotNull
     private DisplayLayer newLayerForUrl(DisplayUrl url) throws UnknownFormatException {
+
+        if (url.stream().isAdaptive()) {
+            // Separate picture and sound streams: nothing to sniff, the source already told us.
+            return new DisplayLayerAdaptive(url, this.res);
+        }
+
         String path = url.uri().getPath();
         if (path != null) {
             if (path.endsWith(".m3u8") || path.endsWith(".mp4")) {

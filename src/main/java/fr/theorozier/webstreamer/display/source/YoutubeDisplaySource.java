@@ -49,17 +49,34 @@ public class YoutubeDisplaySource implements DisplaySource {
     }
 
     @Override
-    public URI getUri() {
+    public StreamSpec getStream() {
+        StreamSpec spec = this.resolve();
+        // Google stops serving a video URL after roughly 23 MB, so anything longer than about a
+        // minute at high quality needs replacement URLs part way through. Handing the stream a way
+        // to ask for them keeps playback going without restarting the video.
+        return spec == null ? null : spec.withRefresher(this::refresh);
+    }
+
+    private StreamSpec resolve() {
         if (this.video != null && this.quality != null) {
             try {
                 Playlist playlist = WebStreamerClientMod.YOUTUBE_CLIENT.requestPlaylist(this.video);
                 PlaylistQuality quality = playlist.getQuality(this.quality);
-                return quality == null ? null : quality.uri();
+                return quality == null ? null : quality.toStreamSpec();
             } catch (YoutubeClient.PlaylistException e) {
                 WebStreamerMod.LOGGER.error("Failed to request youtube video", e);
             }
         }
         return null;
+    }
+
+    /** Drop the cached answer and resolve again, yielding freshly issued URLs for the same quality. */
+    private StreamSpec refresh() {
+        if (this.video == null) {
+            return null;
+        }
+        WebStreamerClientMod.YOUTUBE_CLIENT.forgetPlaylist(this.video);
+        return this.resolve();
     }
 
     @Override

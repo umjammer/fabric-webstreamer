@@ -20,7 +20,9 @@ public class AudioStreamingSource {
 	private long playBufferTimestamp;
 	
 	private ArrayDeque<AudioStreamingBuffer> queue = new ArrayDeque<>();
-	private long lastBufferTimestamp;
+	/** Timestamp of the last queued buffer; MIN_VALUE means none has been queued yet, so that
+	 *  a stream legitimately starting at timestamp zero is not rejected as out of order. */
+	private long lastBufferTimestamp = Long.MIN_VALUE;
 	
 	public AudioStreamingSource() {
 		this.sourceId = alGenSources();
@@ -60,6 +62,9 @@ public class AudioStreamingSource {
 		alSourceStop(this.sourceId);
 		this.queue.forEach(AudioStreamingBuffer::free);
 		this.queue.clear();
+		// A stop ends the current timeline. Without clearing the watermark, a source that restarts
+		// from zero (a looping video) would have every one of its buffers rejected as out of order.
+		this.lastBufferTimestamp = Long.MIN_VALUE;
 	}
 	
 	public void setPosition(Vec3i pos) {

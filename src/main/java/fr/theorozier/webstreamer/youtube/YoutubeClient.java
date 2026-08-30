@@ -16,6 +16,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -145,23 +146,17 @@ public class YoutubeClient {
 
 	}
 
-	/** @return the HLS manifest URL this client identity offers, or null if it offers none. */
-	private String requestHlsManifest(String videoId, ClientIdentity identity)
-			throws PlaylistException, IOException, InterruptedException {
-
-		JsonObject playerResponse = this.requestPlayerResponse(videoId, identity);
-
+	/** @return the playability status string, or null when the response carries none. */
+	private static String status(JsonObject playerResponse) {
 		JsonObject playability = playerResponse.getAsJsonObject("playabilityStatus");
-		String status = (playability != null && playability.has("status"))
-				? playability.get("status").getAsString() : null;
-		if (status != null && !status.equals("OK")) {
-			return null;
-		}
+		return (playability != null && playability.has("status")) ? playability.get("status").getAsString() : null;
+	}
 
+	/** @return the HLS manifest URL in a player response, or null if it has none. */
+	private static String hlsManifestOf(JsonObject playerResponse) {
 		JsonObject streamingData = playerResponse.getAsJsonObject("streamingData");
-		JsonElement hlsManifest = streamingData == null ? null : streamingData.get("hlsManifestUrl");
-		return (hlsManifest != null && hlsManifest.isJsonPrimitive()) ? hlsManifest.getAsString() : null;
-
+		JsonElement manifest = streamingData == null ? null : streamingData.get("hlsManifestUrl");
+		return (manifest != null && manifest.isJsonPrimitive()) ? manifest.getAsString() : null;
 	}
 
 	private Playlist requestPlaylistInternal(String rawVideo) throws PlaylistException, IOException, URISyntaxException, InterruptedException {
@@ -171,20 +166,128 @@ public class YoutubeClient {
 			throw new PlaylistException(PlaylistExceptionType.NOT_FOUND);
 		}
 
-		// Android answers for live broadcasts, iOS for regular videos; try both before giving up.
-		ClientIdentity identity = ANDROID;
-		String hlsManifest = this.requestHlsManifest(videoId, identity);
-		if (hlsManifest == null) {
-			identity = IOS;
-			hlsManifest = this.requestHlsManifest(videoId, identity);
+		JsonObject android = this.requestPlayerResponse(videoId, ANDROID);
+
+		// HLS is preferred wherever it exists. Its short per-segment URLs sidestep the transfer
+		// limit Google puts on a single adaptive stream URL, so an HLS-backed video plays
+		// indefinitely while an adaptive one eventually has to re-resolve.
+		if ("OK".equals(status(android))) {
+			String hls = hlsManifestOf(android);
+			if (hls != null) {
+				return this.requestVariants(rawVideo, new URI(hls), ANDROID);
+			}
 		}
 
-		if (hlsManifest == null) {
-			throw new PlaylistException(PlaylistExceptionType.NOT_FOUND);
+		JsonObject ios = this.requestPlayerResponse(videoId, IOS);
+		if ("OK".equals(status(ios))) {
+			String hls = hlsManifestOf(ios);
+			if (hls != null) {
+				return this.requestVariants(rawVideo, new URI(hls), IOS);
+			}
 		}
 
-		return this.requestVariants(rawVideo, new URI(hlsManifest), identity);
+		// No HLS anywhere: fall back to the adaptive streams, which every regular video has.
+		if ("OK".equals(status(android))) {
+			Playlist adaptive = this.adaptivePlaylist(rawVideo, android);
+			if (adaptive != null) {
+				return adaptive;
+			}
+		}
 
+		// Neither client could play it at all: the video is private, removed, or region locked.
+		// Anything else means it plays, but in no form this mod can decode.
+		throw new PlaylistException(!"OK".equals(status(android)) && !"OK".equals(status(ios))
+				? PlaylistExceptionType.NOT_FOUND
+				: PlaylistExceptionType.NO_STREAM);
+	}
+
+	/**
+	 * Build a playlist from a player response's adaptive formats: every H.264 video stream becomes a
+	 * quality, each paired with the best AAC audio stream. Only those two codecs are considered so
+	 * that the bundled FFmpeg can always decode what we hand it.
+	 *
+	 * @return The playlist, or null if the response carried nothing usable.
+	 */
+	private Playlist adaptivePlaylist(String video, JsonObject playerResponse) {
+
+		JsonObject streamingData = playerResponse.getAsJsonObject("streamingData");
+		if (streamingData == null || !streamingData.has("adaptiveFormats")) {
+			return null;
+		}
+
+		List<AdaptiveFormat> videos = new ArrayList<>();
+		AdaptiveFormat audio = null;
+
+		for (JsonElement element : streamingData.getAsJsonArray("adaptiveFormats")) {
+
+			AdaptiveFormat format = AdaptiveFormat.parse(element.getAsJsonObject());
+			if (format == null) {
+				continue;
+			}
+
+			if (format.mimeType().startsWith("video/") && format.mimeType().contains("avc1")) {
+				videos.add(format);
+			} else if (format.mimeType().startsWith("audio/") && format.mimeType().contains("mp4a")
+					&& format.audioChannels() <= 2
+					&& (audio == null || format.bitrate() > audio.bitrate())) {
+				// Surround tracks are skipped on purpose: the display's audio path mixes down to
+				// mono from one or two channels, and would otherwise drop 5.1 samples silently.
+				audio = format;
+			}
+		}
+
+		if (videos.isEmpty()) {
+			return null;
+		}
+
+		// Highest bitrate wins per label, then order from lowest to highest resolution.
+		Map<String, AdaptiveFormat> best = new HashMap<>();
+		for (AdaptiveFormat format : videos) {
+			AdaptiveFormat previous = best.get(format.label());
+			if (previous == null || format.bitrate() > previous.bitrate()) {
+				best.put(format.label(), format);
+			}
+		}
+
+		Playlist playlist = new Playlist(video);
+		AdaptiveFormat chosenAudio = audio;
+		best.values().stream()
+				.sorted(Comparator.comparingInt(AdaptiveFormat::height).thenComparingLong(AdaptiveFormat::bitrate))
+				.forEach(format -> playlist.addQuality(new PlaylistQuality(
+						format.label(),
+						format.uri(),
+						chosenAudio == null ? null : chosenAudio.uri(),
+						format.contentLength(),
+						chosenAudio == null ? 0 : chosenAudio.contentLength())));
+
+		return playlist;
+	}
+
+	/** One entry of {@code streamingData.adaptiveFormats}. */
+	private record AdaptiveFormat(String mimeType, String label, int height, int audioChannels, long bitrate, long contentLength, URI uri) {
+
+		static AdaptiveFormat parse(JsonObject json) {
+
+			// Formats behind a signature cipher have no plain "url" and are skipped: deciphering
+			// needs YouTube's player JavaScript, which is not something a mod should be running.
+			if (!json.has("url") || !json.has("mimeType") || !json.has("contentLength")) {
+				return null;
+			}
+
+			try {
+				String mimeType = json.get("mimeType").getAsString();
+				int height = json.has("height") ? json.get("height").getAsInt() : 0;
+				String label = json.has("qualityLabel") ? json.get("qualityLabel").getAsString()
+						: (height > 0 ? height + "p" : "audio");
+				long bitrate = json.has("bitrate") ? json.get("bitrate").getAsLong() : 0;
+				long contentLength = Long.parseLong(json.get("contentLength").getAsString());
+				int audioChannels = json.has("audioChannels") ? json.get("audioChannels").getAsInt() : 0;
+				return new AdaptiveFormat(mimeType, label, height, audioChannels, bitrate, contentLength,
+						new URI(json.get("url").getAsString()));
+			} catch (URISyntaxException | NumberFormatException | UnsupportedOperationException e) {
+				return null;
+			}
+		}
 	}
 
 	/** Fetch the HLS master playlist and turn each variant stream into a selectable quality. */
@@ -234,7 +337,6 @@ public class YoutubeClient {
 			if (previous == null || variant.bandwidth() > previous.bandwidth()) {
 				best.put(variant.name(), variant);
 			}
-
 		}
 
 		if (best.isEmpty()) {
@@ -247,7 +349,6 @@ public class YoutubeClient {
 				.forEach(v -> playlist.addQuality(new PlaylistQuality(v.name(), v.uri())));
 
 		return playlist;
-
 	}
 
 	private record Variant(String name, int height, long bandwidth, URI uri) { }
@@ -284,7 +385,6 @@ public class YoutubeClient {
 		}
 
 		return name;
-
 	}
 
 	public Playlist requestPlaylist(String video) throws PlaylistException {
@@ -314,6 +414,7 @@ public class YoutubeClient {
 		UNKNOWN,
 		NO_TOKEN,
 		NOT_FOUND,
+		NO_STREAM,
 	}
 
 	public static class PlaylistException extends Exception {
@@ -328,7 +429,5 @@ public class YoutubeClient {
 		public PlaylistExceptionType getExceptionType() {
 			return exceptionType;
 		}
-
 	}
-
 }

@@ -23,5 +23,6 @@
   "gui.webstreamer.display.status.noUrl": "Pas d'URL",
   "itemGroup.webstreamer.group": "WebStreamer",
   "gui.webstreamer.display.video": "Vidéo (URL ou identifiant)",
-  "gui.webstreamer.display.error.videoNotFound": "Erreur : vidéo introuvable ou indisponible"
+  "gui.webstreamer.display.error.videoNotFound": "Erreur : vidéo introuvable ou indisponible",
+  "gui.webstreamer.display.error.videoNoStream": "Erreur : aucun flux lisible (directs uniquement)"
 }

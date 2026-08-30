@@ -48,12 +48,12 @@ public class TwitchDisplaySource implements DisplaySource {
     }
 
     @Override
-    public URI getUri() {
+    public StreamSpec getStream() {
         if (this.channel != null && this.quality != null) {
             try {
                 Playlist playlist = WebStreamerClientMod.TWITCH_CLIENT.requestPlaylist(this.channel);
                 PlaylistQuality quality = playlist.getQuality(this.quality);
-                return quality == null ? null : quality.uri();
+                return quality == null ? null : quality.toStreamSpec();
             } catch (TwitchClient.PlaylistException e) {
                 WebStreamerMod.LOGGER.error("Failed to request twitch channel", e);
             }

@@ -16,22 +16,33 @@ More information on:
 
 ### How YouTube resolution works
 
-The mod's playback engine is HLS based: it follows a media playlist and decodes each segment with
-FFmpeg. YouTube is therefore resolved down to an HLS playlist before anything is played:
+The mod resolves a YouTube video through YouTube's private *InnerTube* player endpoint
+(`/youtubei/v1/player`), using the **Android** client identity, with **iOS** as a fallback. Neither
+needs an attestation ("PO") token, which the web clients now require. What comes back decides how the
+video is played:
 
-1. `YoutubeClient` calls YouTube's private *InnerTube* player endpoint (`/youtubei/v1/player`) and
-   reads `streamingData.hlsManifestUrl`. Two client identities are needed, because neither covers
-   both cases: the **Android** client returns that field for *live broadcasts*, and the **iOS**
-   client returns it for *regular videos* (the iOS app plays everything over HLS). Android is tried
-   first, iOS is the fallback. Neither needs an attestation ("PO") token, which the web clients now
-   require.
-2. That manifest is a normal HLS master playlist. Each `EXT-X-STREAM-INF` variant becomes a
-   selectable quality, named after its resolution (`720p`, `1080p60`, ...). YouTube publishes several
-   variants per resolution, so they are collapsed to the highest-bandwidth one of each.
-3. From there a YouTube stream is handled by exactly the same code path as a Twitch one.
-   `DisplayLayerHls` recognises a finished playlist (one carrying `EXT-X-ENDLIST`): it starts from
-   the beginning instead of seeking to the live edge, stops re-polling a playlist that can never
-   change, and restarts on reaching the end — so regular videos loop.
+1. **HLS**, when `streamingData.hlsManifestUrl` is present — every live broadcast, and a small number
+   of regular videos. Each `EXT-X-STREAM-INF` variant becomes a selectable quality, and playback then
+   uses exactly the same code path as Twitch. This is preferred wherever it exists, because its short
+   per-segment URLs avoid the transfer limit described below.
+2. **Adaptive streams** otherwise — how regular videos are served above 360p. Picture and sound are
+   separate downloads, decoded on their own threads by `DisplayLayerAdaptive` and pulled together
+   against one wall clock. Qualities go up to 1080p60; a stereo AAC track is paired with each.
+
+Two details of Google's video servers shape `RangeHttpStream`, which does the transfer for adaptive
+streams instead of letting FFmpeg do it:
+
+- They reject an open-ended `Range: bytes=0-` with 403, and FFmpeg's HTTP client always sends exactly
+  that. Requests are therefore made with closed ranges.
+- They cap how much one URL will serve, and the cap tightens the further into the file a request
+  reaches. The chunk size backs off on refusal, and once even the smallest chunk is refused the
+  source is asked for a freshly issued URL and reading continues at the same byte offset.
+
+**Known limitation:** that transfer cap is Google's throttling, which `yt-dlp` works around by
+descrambling the URL's `n` parameter — something that needs YouTube's player JavaScript executed, and
+is out of scope here. In practice a long adaptive video can still be interrupted; the display then
+re-resolves its source and restarts. Choosing a lower quality stretches the budget considerably,
+since it is a byte limit rather than a time one, and HLS-backed videos are unaffected.
 
 Two other approaches were considered and rejected:
 

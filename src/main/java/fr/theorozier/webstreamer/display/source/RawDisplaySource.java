@@ -22,14 +22,19 @@ public class RawDisplaySource implements DisplaySource {
         this.uri = uri;
     }
 
+    /** The configured URL, for the configuration screen to show back. */
+    public URI getUri() {
+        return this.uri;
+    }
+
     @Override
     public String getType() {
         return TYPE;
     }
 
     @Override
-    public URI getUri() {
-        return this.uri;
+    public StreamSpec getStream() {
+        return this.uri == null ? null : new StreamSpec(this.uri);
     }
 
     @Override

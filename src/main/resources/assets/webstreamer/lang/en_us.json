@@ -23,5 +23,6 @@
   "gui.webstreamer.display.status.noUrl": "No URL",
   "itemGroup.webstreamer.group": "WebStreamer",
   "gui.webstreamer.display.video": "Video (URL or id)",
-  "gui.webstreamer.display.error.videoNotFound": "Error: video not found or unavailable"
+  "gui.webstreamer.display.error.videoNotFound": "Error: video not found or unavailable",
+  "gui.webstreamer.display.error.videoNoStream": "Error: no playable stream (live streams only)"
 }

@@ -41,7 +41,12 @@ public class DisplayLayerResources {
 		}
 	});
 	
-	private final HttpClient httpClient = HttpClient.newHttpClient();
+	// Redirects are never followed automatically: the JDK client drops the Range header when it
+	// does, and Google's video servers answer a range-less request for an adaptive stream with 403.
+	// RangeHttpStream follows them itself; everything else here deals in non-redirecting endpoints.
+	private final HttpClient httpClient = HttpClient.newBuilder()
+			.followRedirects(HttpClient.Redirect.NEVER)
+			.build();
 	private final List<ByteBuffer> rawFileBuffers = new ArrayList<>();
 	private final List<ShortBuffer> audioBuffers = new ArrayList<>();
 	

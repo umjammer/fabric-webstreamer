@@ -53,6 +53,7 @@ public class DisplayBlockScreen extends Screen {
     private static final Component ERR_CHANNEL_NOT_FOUND_TEXT = Component.translatable("gui.webstreamer.display.error.channelNotFound");
     private static final Component ERR_CHANNEL_OFFLINE_TEXT = Component.translatable("gui.webstreamer.display.error.channelOffline");
     private static final Component ERR_VIDEO_NOT_FOUND_TEXT = Component.translatable("gui.webstreamer.display.error.videoNotFound");
+    private static final Component ERR_VIDEO_NO_STREAM_TEXT = Component.translatable("gui.webstreamer.display.error.videoNoStream");
     private static final String ERR_UNKNOWN_TEXT_KEY = "gui.webstreamer.display.error.unknown";
 
     private final DisplayBlockEntity blockEntity;
@@ -412,6 +413,7 @@ public class DisplayBlockScreen extends Screen {
                     case UNKNOWN -> Component.translatable(ERR_UNKNOWN_TEXT_KEY, "");
                     case NO_TOKEN -> ERR_NO_TOKEN_TEXT;
                     case NOT_FOUND -> ERR_VIDEO_NOT_FOUND_TEXT;
+                    case NO_STREAM -> ERR_VIDEO_NO_STREAM_TEXT;
                 };
                 this.updateQualitySlider();
             });

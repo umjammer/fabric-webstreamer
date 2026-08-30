@@ -4,13 +4,13 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import org.jetbrains.annotations.NotNull;
 
-import java.net.URI;
 
 public interface DisplaySource {
 
     String getType();
 
-    URI getUri();
+    /** @return Where to read this display's stream from, or null when not configured. */
+    StreamSpec getStream();
 
     void resetUri();
 

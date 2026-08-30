@@ -7,7 +7,7 @@ import fr.theorozier.webstreamer.display.url.DisplayUrl;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 
-import java.net.URI;
+import fr.theorozier.webstreamer.display.source.StreamSpec;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -19,7 +19,7 @@ public class DisplayRenderData {
 	private final DisplayBlockEntity display;
 	
 	private boolean sourceDirty;
-	private Future<URI> futureUrl;
+	private Future<StreamSpec> futureUrl;
 	private DisplayUrl url;
 	
 	private float lastWidth = 0f;
@@ -51,17 +51,17 @@ public class DisplayRenderData {
 		
 		if (this.sourceDirty) {
 			this.url = null;
-			this.futureUrl = executor.submit(() -> this.display.getSource().getUri());
+			this.futureUrl = executor.submit(() -> this.display.getSource().getStream());
 			this.sourceDirty = false;
 		}
 		
 		if (this.futureUrl != null && this.futureUrl.isDone()) {
 			try {
-				URI uri = this.futureUrl.get();
-				if (uri == null) {
+				StreamSpec stream = this.futureUrl.get();
+				if (stream == null) {
 					WebStreamerMod.LOGGER.info(this.display.makeLog("No URI found for the display."));
 				} else {
-					this.url = WebStreamerClientMod.DISPLAY_URLS.allocUri(uri);
+					this.url = WebStreamerClientMod.DISPLAY_URLS.allocUri(stream);
 					WebStreamerMod.LOGGER.info(this.display.makeLog("Allocated a new display url {}."), this.url);
 				}
 			} catch (InterruptedException | CancellationException e) {
