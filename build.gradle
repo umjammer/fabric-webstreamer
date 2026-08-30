@@ -103,5 +103,3 @@ publishing {
 assemble {
 	version += "-${project.minecraft_version}-release"
 }
-
-

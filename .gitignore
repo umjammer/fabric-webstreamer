@@ -32,3 +32,8 @@ bin/
 
 run/
 remappedSrc/
+
+# minecraft dev run
+logs/
+AGENTS.md
+tmp/
