@@ -37,7 +37,11 @@ public class DisplayLayerResources {
 		private final AtomicInteger counter = new AtomicInteger();
 		@Override
 		public Thread newThread(@NotNull Runnable r) {
-			return new Thread(r, "WebStreamer Display Queue (" + this.counter.getAndIncrement() + ")");
+			// Daemon, as nothing ever shuts this pool down: idle workers would otherwise keep
+			// the JVM alive after the client stops, until the shutdown watchdog kills it.
+			Thread thread = new Thread(r, "WebStreamer Display Queue (" + this.counter.getAndIncrement() + ")");
+			thread.setDaemon(true);
+			return thread;
 		}
 	});
 	

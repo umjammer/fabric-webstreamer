@@ -35,5 +35,5 @@ remappedSrc/
 
 # minecraft dev run
 logs/
-AGENTS.md
+SESSION.md
 tmp/

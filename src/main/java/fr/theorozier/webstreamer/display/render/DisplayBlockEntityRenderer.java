@@ -201,15 +201,15 @@ public class DisplayBlockEntityRenderer implements BlockEntityRenderer<DisplayBl
         switch (state.facing) {
             case NORTH -> poseStack.translate(0.5f + halfWidth, 0.5f + halfHeight, 0.85f);
             case SOUTH -> {
-                poseStack.mulPose(Axis.YP.rotationDegrees(180));
+                poseStack.rotateDegrees(Axis.YP, 180);
                 poseStack.translate(-0.5f + halfWidth, 0.5f + halfHeight, -0.15f);
             }
             case EAST -> {
-                poseStack.mulPose(Axis.YP.rotationDegrees(270));
+                poseStack.rotateDegrees(Axis.YP, 270);
                 poseStack.translate(0.5f + halfWidth, 0.5f + halfHeight, -0.15f);
             }
             case WEST -> {
-                poseStack.mulPose(Axis.YP.rotationDegrees(90));
+                poseStack.rotateDegrees(Axis.YP, 90);
                 poseStack.translate(-0.5f + halfWidth, 0.5f + halfHeight, 0.85f);
             }
             default -> { }

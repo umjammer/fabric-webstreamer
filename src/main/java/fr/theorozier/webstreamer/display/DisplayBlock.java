@@ -1,6 +1,5 @@
 package fr.theorozier.webstreamer.display;
 
-import com.mojang.serialization.MapCodec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.permissions.Permissions;
@@ -27,8 +26,6 @@ import org.jetbrains.annotations.Nullable;
 
 public class DisplayBlock extends BaseEntityBlock {
 
-    public static final MapCodec<DisplayBlock> CODEC = simpleCodec(DisplayBlock::new);
-
     private static final VoxelShape SHAPE_NORTH = Shapes.box(0, 0, 0.9, 1, 1, 1);
     private static final VoxelShape SHAPE_SOUTH = Shapes.box(0, 0, 0, 1, 1, 0.1);
     private static final VoxelShape SHAPE_WEST = Shapes.box(0.9, 0, 0, 1, 1, 1);
@@ -45,11 +42,6 @@ public class DisplayBlock extends BaseEntityBlock {
 
     public DisplayBlock(BlockBehaviour.Properties properties) {
         super(properties);
-    }
-
-    @Override
-    protected MapCodec<DisplayBlock> codec() {
-        return CODEC;
     }
 
     @Override
