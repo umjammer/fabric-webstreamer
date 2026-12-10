@@ -15,6 +15,7 @@ import fr.theorozier.webstreamer.youtube.YoutubeClient;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractCycleButton;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
@@ -187,7 +188,7 @@ public class DisplayBlockScreen extends Screen {
         }
     }
 
-    private void onSourceTypeChanged(CycleButton<SourceType> button, SourceType type) {
+    private void onSourceTypeChanged(AbstractCycleButton<SourceType> button, SourceType type) {
         if (type != this.sourceType) {
             this.sourceType = type;
             this.setSourceScreen(switch (type) {
@@ -211,13 +212,13 @@ public class DisplayBlockScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
         graphics.centeredText(this.font, CONF_TEXT, xHalf, 20, 0xFFFFFFFF);
         graphics.text(this.font, WIDTH_TEXT, xHalf - 154, yTop + 1, 0xFFA0A0A0);
         graphics.text(this.font, HEIGHT_TEXT, xHalf - 96, yTop + 1, 0xFFA0A0A0);
         if (this.sourceScreen != null) {
-            this.sourceScreen.extractRenderState(graphics, mouseX, mouseY, delta);
+            this.sourceScreen.extractRenderState(graphics);
         }
     }
 
@@ -270,7 +271,7 @@ public class DisplayBlockScreen extends Screen {
         abstract boolean valid();
         abstract void init();
         abstract void tick();
-        abstract void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta);
+        abstract void extractRenderState(GuiGraphicsExtractor graphics);
 
     }
 
@@ -314,7 +315,7 @@ public class DisplayBlockScreen extends Screen {
         }
 
         @Override
-        public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        public void extractRenderState(GuiGraphicsExtractor graphics) {
             graphics.text(font, URL_TEXT, xHalf - 154, ySourceTop, 0xFFA0A0A0);
             if (this.source.getUri() == null) {
                 graphics.centeredText(font, MALFORMED_URL_TEXT, xHalf, ySourceTop + 50, 0xFFFF6052);
@@ -385,7 +386,7 @@ public class DisplayBlockScreen extends Screen {
         }
 
         @Override
-        public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        public void extractRenderState(GuiGraphicsExtractor graphics) {
             graphics.text(font, VIDEO_TEXT, xHalf - 154, ySourceTop, 0xFFA0A0A0);
             if (this.playlistError == null) {
                 graphics.text(font, QUALITY_TEXT, xHalf - 154, ySourceTop + 40, 0xFFA0A0A0);
@@ -435,7 +436,7 @@ public class DisplayBlockScreen extends Screen {
         }
 
         private void updateQualitySlider() {
-            this.qualitySlider.visible = (this.playlistError == null);
+            this.qualitySlider.setVisible(this.playlistError == null);
         }
 
     }
@@ -489,7 +490,7 @@ public class DisplayBlockScreen extends Screen {
         }
 
         @Override
-        public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        public void extractRenderState(GuiGraphicsExtractor graphics) {
             graphics.text(font, CHANNEL_TEXT, xHalf - 154, ySourceTop, 0xFFA0A0A0);
             if (this.playlistError == null) {
                 graphics.text(font, QUALITY_TEXT, xHalf - 154, ySourceTop + 40, 0xFFA0A0A0);
@@ -537,7 +538,7 @@ public class DisplayBlockScreen extends Screen {
         }
 
         private void updateQualitySlider() {
-            this.qualitySlider.visible = (this.playlistError == null);
+            this.qualitySlider.setVisible(this.playlistError == null);
         }
 
     }

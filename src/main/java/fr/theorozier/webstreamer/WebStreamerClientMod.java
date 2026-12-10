@@ -1,16 +1,20 @@
 package fr.theorozier.webstreamer;
 
+import fr.theorozier.webstreamer.display.DisplayBlockEntity;
 import fr.theorozier.webstreamer.display.render.DisplayBlockEntityRenderer;
 import fr.theorozier.webstreamer.display.render.DisplayLayerManager;
+import fr.theorozier.webstreamer.display.render.DisplayRenderState;
 import fr.theorozier.webstreamer.display.url.DisplayUrlManager;
 import fr.theorozier.webstreamer.twitch.TwitchClient;
 import fr.theorozier.webstreamer.youtube.YoutubeClient;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.fabricmc.fabric.api.client.rendering.v1.BlockEntityRendererRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.InvalidateRenderStateCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionEvents;
+import net.minecraft.client.core.registries.BuiltInClientRegistries;
+import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+import net.minecraft.core.Registry;
 import org.bytedeco.ffmpeg.global.avutil;
 import org.bytedeco.javacv.FFmpegLogCallback;
 
@@ -25,7 +29,9 @@ public class WebStreamerClientMod implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
 
-        BlockEntityRendererRegistry.register(WebStreamerMod.DISPLAY_BLOCK_ENTITY, DisplayBlockEntityRenderer::new);
+        // Block entity renderers are looked up in a client registry keyed by the block entity type's id.
+        BlockEntityRendererProvider<DisplayBlockEntity, DisplayRenderState> displayRenderer = DisplayBlockEntityRenderer::new;
+        Registry.register(BuiltInClientRegistries.BLOCK_ENTITY_RENDERER, WebStreamerMod.id("display"), displayRenderer);
 
         DISPLAY_URLS = new DisplayUrlManager();
         DISPLAY_LAYERS = new DisplayLayerManager();

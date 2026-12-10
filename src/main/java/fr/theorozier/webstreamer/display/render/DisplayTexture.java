@@ -4,10 +4,12 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.TextureHandle;
 import org.bytedeco.javacv.Frame;
 import org.lwjgl.system.MemoryUtil;
 
@@ -20,14 +22,22 @@ import java.nio.ByteBuffer;
  * boundary, so the row stride is copied one row at a time whenever it does not match the texture
  * width. The frames themselves are requested in RGBA so that the (SIMD accelerated) colour
  * conversion happens inside FFmpeg rather than in a Java loop.</p>
+ *
+ * <p>The texture manager only sees this object as a {@link TextureHandle}, registered through an
+ * external texture provider: it resolves the current view each time a render type is prepared, so
+ * reallocating on a resolution change is picked up without re-registering.</p>
  */
 @Environment(EnvType.CLIENT)
-public class DisplayTexture extends AbstractTexture {
+public class DisplayTexture implements TextureHandle, AutoCloseable {
 
     /** Number of bytes per pixel of {@link GpuFormat#RGBA8_UNORM}. */
     private static final int PIXEL_SIZE = 4;
 
     private final String label;
+    private final GpuSampler sampler;
+
+    private GpuTexture texture;
+    private GpuTextureView textureView;
 
     private int width = -1;
     private int height = -1;
@@ -58,6 +68,28 @@ public class DisplayTexture extends AbstractTexture {
         this.width = width;
         this.height = height;
 
+    }
+
+    /** Close the GPU texture and its view, if any. */
+    private void releaseTextures() {
+        if (this.textureView != null) {
+            this.textureView.close();
+            this.textureView = null;
+        }
+        if (this.texture != null) {
+            this.texture.close();
+            this.texture = null;
+        }
+    }
+
+    @Override
+    public GpuTextureView textureView() {
+        return this.textureView;
+    }
+
+    @Override
+    public GpuSampler sampler() {
+        return this.sampler;
     }
 
     /**
@@ -130,7 +162,7 @@ public class DisplayTexture extends AbstractTexture {
 
     @Override
     public void close() {
-        super.close();
+        this.releaseTextures();
         if (this.packBuffer != null) {
             MemoryUtil.memFree(this.packBuffer);
             this.packBuffer = null;

@@ -11,7 +11,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
-import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
@@ -33,7 +33,7 @@ public class DisplayBlock extends BaseEntityBlock {
 
     public static BlockBehaviour.Properties settings() {
         return BlockBehaviour.Properties.of()
-                .sound(SoundType.GLASS)
+                .sound(BlockSoundSets.GLASS)
                 .strength(-1.0f, 3600000.0f)
                 .requiresCorrectToolForDrops()
                 .noLootTable()

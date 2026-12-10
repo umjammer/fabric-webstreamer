@@ -5,7 +5,9 @@ import fr.theorozier.webstreamer.display.url.DisplayUrl;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.pipeline.variant.EntityRenderPipelineVariant;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.core.Vec3i;
@@ -39,13 +41,16 @@ public abstract class DisplayLayer {
 		this.tex = new DisplayTexture(this.textureId.toString());
 
 		// Render types resolve their sampler through the texture manager, so the streaming texture
-		// has to live there under a stable, per-layer identifier.
-		Minecraft.getInstance().getTextureManager().register(this.textureId, this.tex);
+		// has to live there under a stable, per-layer identifier. The external provider hands the
+		// manager our handle as is and leaves its lifetime to us.
+		Minecraft.getInstance().getTextureManager().registerProvider(this.textureId,
+				new ExternalTextureProvider(this.tex, (id, dir) -> { }));
 
 		// Built from the entity pipeline rather than a custom one so that no extra shader has to be
 		// shipped; the quad is submitted fullbright, which makes the lightmap a no-op.
 		this.renderType = RenderType.create("webstreamer_display",
-				RenderSetup.builder(RenderPipelines.ENTITY_SOLID)
+				RenderSetup.nonOitBuilder(RenderPipelines.entity(
+						new RenderPipelines.EntityParameters(EntityRenderPipelineVariant.SOLID, null)))
 						.withTexture("Sampler0", this.textureId)
 						.useLightmap()
 						.useOverlay()
@@ -59,6 +64,7 @@ public abstract class DisplayLayer {
 	protected void free() {
 		WebStreamerMod.LOGGER.info(makeLog("Free display layer for {}"), this.url);
 		Minecraft.getInstance().getTextureManager().release(this.textureId);
+		this.tex.close();
 	}
 
 	/** Called on each reader tick. */
